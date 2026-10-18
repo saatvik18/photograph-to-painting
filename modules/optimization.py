@@ -26,19 +26,20 @@ Because rejected moves change nothing and accepted moves lower E, E is
 non-increasing. Limitations: it is a local greedy search on a fixed stroke
 order with a small budget; it does not add/remove strokes, reorder them, or
 optimise the style post-process (E is measured before ``finish_painting``).
+A lower E means "closer to the photo", not "better painting"; edits are
+bounded in size (see ``_propose``) so strokes stay strokes.
 """
 
 from __future__ import annotations
 
-import math
 import time
 from dataclasses import dataclass, field, replace
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence
 
 import numpy as np
 
 from .edge_detection import edge_proximity
-from .painting import Stroke, render_region, stroke_bboxes
+from .painting import MaskCache, Stroke, render_region, stroke_bboxes
 
 MAX_ITERATIONS = 2000
 BLOCK = 16
@@ -92,16 +93,26 @@ def _block_errors(err: np.ndarray) -> np.ndarray:
 
 
 def _mean_color_along(s: Stroke, target: np.ndarray, n: int = 9) -> tuple[int, int, int]:
+    """Mean target colour sampled at ``n`` points evenly spaced along the polyline."""
     h, w = target.shape[:2]
-    x0, y0, x1, y1 = s.endpoints()
-    t = np.linspace(0.0, 1.0, n)
-    xs = np.clip(np.rint(x0 + (x1 - x0) * t).astype(int), 0, w - 1)
-    ys = np.clip(np.rint(y0 + (y1 - y0) * t).astype(int), 0, h - 1)
+    pts = s.points.astype(np.float64)
+    seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
+    cum = np.concatenate([[0.0], np.cumsum(seg)])
+    if cum[-1] <= 0:
+        samples = pts[:1]
+    else:
+        t = np.linspace(0.0, cum[-1], n)
+        samples = np.stack([np.interp(t, cum, pts[:, 0]), np.interp(t, cum, pts[:, 1])], axis=1)
+    xs = np.clip(np.rint(samples[:, 0]).astype(int), 0, w - 1)
+    ys = np.clip(np.rint(samples[:, 1]).astype(int), 0, h - 1)
     c = target[ys, xs].astype(np.float64).mean(axis=0)
     return int(round(c[0])), int(round(c[1])), int(round(c[2]))
 
 
-def _propose(s: Stroke, target: np.ndarray, rng: np.random.Generator, max_width: int) -> Stroke:
+def _propose(s: Stroke, target: np.ndarray, rng: np.random.Generator, w_lo: int, w_hi: int) -> Stroke:
+    """One random candidate edit. Edits are bounded (shift ~1 width, rotation
+    ~20 degrees, length x0.7-1.4, width within [w_lo, w_hi]) so the optimiser
+    refines strokes but cannot turn them into a photo-like smear."""
     h, w = target.shape[:2]
     kind = int(rng.integers(0, 5))
     c = s
@@ -109,26 +120,21 @@ def _propose(s: Stroke, target: np.ndarray, rng: np.random.Generator, max_width:
         r, g, b = _mean_color_along(c, target)
         noise = rng.normal(0.0, 4.0, 3)
         c = replace(c, color=tuple(int(np.clip(round(v + d), 0, 255)) for v, d in zip((r, g, b), noise)))
-    if kind in (1, 4):  # position shift
+    if kind in (1, 4):  # position shift (centre kept inside the image)
         step = max(1.0, s.width * 0.75)
-        c = replace(
-            c,
-            cx=float(np.clip(c.cx + rng.normal(0, step), 0, w - 1)),
-            cy=float(np.clip(c.cy + rng.normal(0, step), 0, h - 1)),
-        )
+        dx, dy = rng.normal(0, step, 2)
+        ctr = c.center
+        dx = float(np.clip(ctr[0] + dx, 0, w - 1) - ctr[0])
+        dy = float(np.clip(ctr[1] + dy, 0, h - 1) - ctr[1])
+        c = c.translated(dx, dy)
     if kind == 2:  # orientation
-        c = replace(c, angle=c.angle + float(rng.normal(0.0, 0.35)))
+        c = c.rotated(float(np.clip(rng.normal(0.0, 0.35), -0.6, 0.6)))
     if kind == 3:  # size
-        ls = float(np.exp(rng.normal(0.0, 0.25)))
+        ls = float(np.clip(np.exp(rng.normal(0.0, 0.25)), 0.7, 1.4))
         ws = float(np.exp(rng.normal(0.0, 0.25)))
-        c = replace(
-            c,
-            ext_fwd=max(0.5, c.ext_fwd * ls),
-            ext_back=max(0.5, c.ext_back * ls),
-            width=int(np.clip(round(c.width * ws), 1, max_width)),
-        )
+        c = replace(c.scaled(ls), width=int(np.clip(round(c.width * ws), w_lo, w_hi)))
     if kind == 4:
-        c = replace(c, angle=c.angle + float(rng.normal(0.0, 0.2)))
+        c = c.rotated(float(np.clip(rng.normal(0.0, 0.2), -0.4, 0.4)))
     return c
 
 
@@ -143,6 +149,8 @@ def optimize_strokes(
     edge_weight: float = 1.0,
     seed: Optional[int] = 0,
     time_limit_s: float = 60.0,
+    progress: Optional[Callable[[int, int, float], None]] = None,
+    cache: Optional[MaskCache] = None,
 ) -> OptimizationResult:
     """Greedy hill-climbing over individual stroke parameters (see module doc).
 
@@ -172,13 +180,19 @@ def optimize_strokes(
     if not strokes or iterations == 0:
         return OptimizationResult(strokes, canvas, error_before, error_before, 0, 0, 0, [], time.perf_counter() - t0)
 
+    if cache is None:
+        cache = MaskCache()
     bboxes = stroke_bboxes(strokes)
-    max_width = max(s.width for s in strokes) * 2
+    # Width bounds per stroke, fixed from the initial painting (keeps brush scale).
+    w_lo = [max(1, s.width // 2) for s in strokes]
+    w_hi = [max(2, s.width * 2) for s in strokes]
     blocks = _block_errors(err)
 
-    for _ in range(iterations):
+    for it in range(iterations):
         if time.perf_counter() - t0 > time_limit_s:
             break
+        if progress and it % 25 == 0:
+            progress(it, iterations, total / denom)
         done += 1
         flat = blocks.ravel().astype(np.float64)
         s_flat = flat.sum()
@@ -201,23 +215,28 @@ def optimize_strokes(
 
         best_delta, best = 0.0, None
         for _ in range(candidates):
-            cand = _propose(old, target, rng, max_width)
+            cand = _propose(old, target, rng, w_lo[i], w_hi[i])
             cb = np.array(cand.bbox(), dtype=np.int32)
             rx0, ry0 = max(0, min(old_bbox[0], cb[0])), max(0, min(old_bbox[1], cb[1]))
             rx1, ry1 = min(w, max(old_bbox[2], cb[2])), min(h, max(old_bbox[3], cb[3]))
             if rx0 >= rx1 or ry0 >= ry1:
                 continue
             strokes[i], bboxes[i] = cand, cb
-            patch = render_region(base, strokes, bboxes, (rx0, ry0, rx1, ry1))
+            patch = render_region(base, strokes, bboxes, (rx0, ry0, rx1, ry1), cache)
             strokes[i], bboxes[i] = old, old_bbox
             evaluated += 1
             new_err = weighted_error_map(patch, target[ry0:ry1, rx0:rx1], weights[ry0:ry1, rx0:rx1])
             delta = float(new_err.sum(dtype=np.float64) - err[ry0:ry1, rx0:rx1].sum(dtype=np.float64))
             if delta < best_delta - 1e-9:
+                if best is not None:
+                    cache.discard(best[0])
                 best_delta, best = delta, (cand, cb, (rx0, ry0, rx1, ry1), patch, new_err)
+            else:
+                cache.discard(cand)
 
         if best is not None:
             cand, cb, (rx0, ry0, rx1, ry1), patch, new_err = best
+            cache.discard(old)
             strokes[i], bboxes[i] = cand, cb
             canvas[ry0:ry1, rx0:rx1] = patch
             err[ry0:ry1, rx0:rx1] = new_err

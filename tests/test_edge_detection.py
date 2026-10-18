@@ -73,3 +73,30 @@ def test_kmeans_invalid_args(scene):
 def test_palette_swatch():
     s = palette_swatch(np.array([[0, 0, 0], [255, 255, 255]], np.uint8), swatch=10)
     assert s.shape == (10, 20, 3) and s[0, 15, 0] == 255
+
+
+def test_smooth_labels_removes_speckle():
+    from modules.color_segmentation import smooth_labels
+
+    rng = np.random.default_rng(0)
+    lab = np.zeros((40, 40), np.int32)
+    lab[:, 20:] = 3
+    noisy = lab.copy()
+    flip = rng.random(lab.shape) < 0.08
+    noisy[flip] = rng.integers(0, 4, flip.sum())
+    sm = smooth_labels(noisy, 5)
+    changes = lambda a: int((a[:, 1:] != a[:, :-1]).sum() + (a[1:] != a[:-1]).sum())
+    assert changes(sm) < changes(noisy) / 3
+    assert sm.dtype == np.int32 and sm.shape == lab.shape
+    with pytest.raises(ValueError):
+        smooth_labels(noisy, 4)
+
+
+def test_kmeans_smooth_option(scene):
+    noisy = np.clip(scene + np.random.default_rng(1).normal(0, 25, scene.shape), 0, 255).astype(np.uint8)
+    raw = kmeans_quantize(noisy, 6, seed=0)
+    smooth = kmeans_quantize(noisy, 6, seed=0, smooth=5)
+    assert np.array_equal(raw.palette, smooth.palette)
+    assert np.array_equal(smooth.quantized, smooth.palette[smooth.labels])
+    edges = lambda q: int((q.labels[:, 1:] != q.labels[:, :-1]).sum())
+    assert edges(smooth) < edges(raw)

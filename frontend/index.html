@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Photograph-to-Painting Simulator</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M6 24c4 0 6-3 6-6s3-6 7-6c2 0 4 1 5 3" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="24" cy="21" r="3.2" fill="currentColor"/></svg>
+      <div>
+        <h1>Edge-Aware Photograph-to-Painting Simulator</h1>
+        <p class="subtitle">Adaptive multi-scale brush strokes with Canny edges, K-means colour, Sobel-guided orientation and a budgeted greedy optimiser. Classical computer vision, CPU only.</p>
+      </div>
+    </div>
+    <details class="about">
+      <summary>About the research</summary>
+      <div class="about-body">
+        <p>Inspired by <em>Large-Scale Painting of Photographs by Interactive Optimization</em> (Prévost, Jacobson, Jarosz &amp; Sorkine-Hornung, Computers &amp; Graphics 2016) —
+          <a href="https://la.disneyresearch.com/publication/large-scale-painting-of-photographs-by-interactive-optimization/" target="_blank" rel="noopener">Disney Research project page</a>.</p>
+        <p>That work drives a physical, tracked spray can and optimises paint deposition in real time. This app is a <strong>software simulation inspired by it, not a reproduction</strong>: it paints virtual strokes coarse-to-fine where the canvas still differs from the photo, then refines individual strokes with a small greedy search. Styles are simulated looks, not physical paint models.</p>
+      </div>
+    </details>
+  </header>
+
+  <main class="layout">
+    <!-- ============================== controls ============================== -->
+    <aside class="panel controls" aria-label="Settings">
+      <form id="settings" autocomplete="off" novalidate>
+        <section class="group">
+          <h2>Style</h2>
+          <div class="style-cards" role="radiogroup" aria-label="Painting style">
+            <label class="style-card"><input type="radio" name="style" value="impressionist" checked><span class="sc-title">Impressionist</span><span class="sc-desc">Visible directional strokes, broken colour</span></label>
+            <label class="style-card"><input type="radio" name="style" value="oil"><span class="sc-title">Oil-inspired</span><span class="sc-desc">Layered opaque strokes, impasto texture</span></label>
+            <label class="style-card"><input type="radio" name="style" value="watercolor"><span class="sc-title">Watercolor</span><span class="sc-desc">Soft glazed washes on paper</span></label>
+          </div>
+        </section>
+
+        <section class="group">
+          <h2>Brushwork</h2>
+          <div class="field"><label for="detail">Detail preservation</label><output for="detail"></output>
+            <input type="range" id="detail" name="detail" min="0" max="1" step="0.05">
+            <p class="hint">Higher adds a finer brush layer and paints more small strokes on structures.</p></div>
+          <div class="field"><label for="density">Stroke density</label><output for="density"></output>
+            <input type="range" id="density" name="density" min="0.25" max="3" step="0.05"></div>
+          <div class="field"><label for="stroke_scale">Stroke size</label><output for="stroke_scale"></output>
+            <input type="range" id="stroke_scale" name="stroke_scale" min="0.5" max="2.5" step="0.05"></div>
+          <div class="field"><label for="texture">Texture strength</label><output for="texture"></output>
+            <input type="range" id="texture" name="texture" min="0" max="1" step="0.05"></div>
+          <div class="field"><label for="edge_awareness">Edge awareness</label><output for="edge_awareness"></output>
+            <input type="range" id="edge_awareness" name="edge_awareness" min="0" max="1" step="0.05">
+            <p class="hint">How strictly strokes stop at edges and colour changes.</p></div>
+          <label class="toggle" id="outlines-row"><input type="checkbox" id="outlines" name="outlines"><span>Watercolor outlines <small>(long edges only)</small></span></label>
+        </section>
+
+        <section class="group">
+          <h2>Edges &amp; colour</h2>
+          <div class="field"><label for="edge_sensitivity">Edge sensitivity</label><output for="edge_sensitivity"></output>
+            <input type="range" id="edge_sensitivity" name="edge_sensitivity" min="0" max="1" step="0.05"></div>
+          <div class="field"><label for="n_clusters">Colour clusters (K)</label><output for="n_clusters"></output>
+            <input type="range" id="n_clusters" name="n_clusters" min="2" max="24" step="1"></div>
+          <label class="toggle"><input type="checkbox" id="use_palette" name="use_palette"><span>Paint with K-means palette colours</span></label>
+        </section>
+
+        <section class="group">
+          <h2>Optimisation</h2>
+          <div class="field"><label for="opt_iterations">Iteration budget</label><output for="opt_iterations"></output>
+            <input type="range" id="opt_iterations" name="opt_iterations" min="0" max="600" step="10">
+            <p class="hint">0 disables it. Each iteration tests candidate edits of one stroke.</p></div>
+          <div class="field"><label for="opt_candidates">Candidates per iteration</label><output for="opt_candidates"></output>
+            <input type="range" id="opt_candidates" name="opt_candidates" min="2" max="8" step="1"></div>
+        </section>
+
+        <details class="group advanced">
+          <summary>Advanced</summary>
+          <div class="field"><label for="max_side">Working size (longest side, px)</label><output for="max_side"></output>
+            <input type="range" id="max_side" name="max_side" min="256" max="1280" step="32"></div>
+          <label class="toggle"><input type="checkbox" id="bilateral" name="bilateral"><span>Bilateral denoising</span></label>
+          <div class="field"><label for="randomness">Randomness</label><output for="randomness"></output>
+            <input type="range" id="randomness" name="randomness" min="0" max="1" step="0.05"></div>
+          <div class="field"><label for="edge_weight">Edge weight in objective</label><output for="edge_weight"></output>
+            <input type="range" id="edge_weight" name="edge_weight" min="0" max="5" step="0.5"></div>
+          <div class="field"><label for="max_strokes">Max strokes</label><output for="max_strokes"></output>
+            <input type="range" id="max_strokes" name="max_strokes" min="1000" max="80000" step="1000"></div>
+          <div class="seed-row">
+            <label class="toggle"><input type="checkbox" id="fixed_seed" checked><span>Fixed seed</span></label>
+            <input type="number" id="seed" name="seed" min="0" max="2147483647" step="1" aria-label="Seed">
+          </div>
+        </details>
+      </form>
+
+      <div class="generate-bar">
+        <button id="generate" class="btn primary" type="button" disabled>Generate painting</button>
+        <p id="generate-hint" class="hint center">Upload a photograph first.</p>
+      </div>
+    </aside>
+
+    <!-- ============================== workspace ============================== -->
+    <section class="workspace">
+      <div id="dropzone" class="panel dropzone" tabindex="0" role="button" aria-label="Upload a photograph: drop a file here or press Enter to browse">
+        <input type="file" id="file-input" accept=".jpg,.jpeg,.png,image/jpeg,image/png" hidden>
+        <div class="dz-empty">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <p><strong>Drop a photograph here</strong> or <button type="button" class="link" id="browse">browse</button></p>
+          <p class="hint">JPG or PNG, up to <span id="max-mb">30</span> MB. Processed locally on this computer.</p>
+        </div>
+        <div class="dz-file" hidden>
+          <span class="file-name" id="file-name"></span>
+          <span class="file-meta" id="file-meta"></span>
+          <button type="button" class="btn ghost small" id="replace">Replace image</button>
+        </div>
+        <div class="dz-busy" hidden><span class="spinner"></span> Uploading and validating…</div>
+      </div>
+      <div id="upload-error" class="alert error" role="alert" hidden></div>
+
+      <div id="previews" class="panel previews" hidden>
+        <div class="panel-head"><h2>Analysis</h2><span id="preview-status" class="muted" aria-live="polite"></span></div>
+        <div class="preview-grid">
+          <figure><div class="thumb"><img id="pv-original" alt="Original photograph"></div><figcaption>Original</figcaption></figure>
+          <figure><div class="thumb"><img id="pv-pre" alt="Preprocessed photograph"></div><figcaption id="cap-pre">Preprocessed</figcaption></figure>
+          <figure><div class="thumb"><img id="pv-edges" alt="Canny edge map"></div><figcaption id="cap-edges">Canny edges</figcaption></figure>
+          <figure><div class="thumb"><img id="pv-seg" alt="K-means colour segmentation"></div><figcaption id="cap-seg">K-means segmentation</figcaption>
+            <div id="palette" class="palette" aria-label="Palette"></div></figure>
+        </div>
+        <div id="preview-error" class="alert error" role="alert" hidden></div>
+      </div>
+
+      <div id="result" class="panel result" hidden>
+        <div class="panel-head">
+          <h2>Painting</h2>
+          <span id="stale-badge" class="badge warn" hidden>Settings changed since this painting — regenerate to update</span>
+        </div>
+
+        <div id="progress" class="progress-wrap" hidden aria-live="polite">
+          <div class="progress-row"><span class="spinner"></span><span id="progress-stage">Starting…</span><span id="progress-elapsed" class="muted"></span></div>
+          <div class="bar"><div id="progress-bar"></div></div>
+        </div>
+        <div id="job-error" class="alert error" role="alert" hidden></div>
+
+        <div id="output" hidden>
+          <div class="compare" id="compare">
+            <img id="cmp-after" alt="Generated painting">
+            <div class="cmp-before-wrap" id="cmp-before-wrap"><img id="cmp-before" alt="Preprocessed photograph"></div>
+            <div class="cmp-handle" id="cmp-handle" aria-hidden="true"><span></span></div>
+            <span class="cmp-label left">Photo</span><span class="cmp-label right">Painting</span>
+            <input type="range" id="cmp-range" min="0" max="100" value="50" aria-label="Before/after comparison position">
+          </div>
+          <div class="output-actions">
+            <a id="download" class="btn primary" href="#" download>Download PNG</a>
+            <span id="output-meta" class="muted"></span>
+          </div>
+
+          <div id="warnings" class="alert warn" hidden></div>
+
+          <div class="metrics">
+            <div class="metric"><span class="m-label" title="Mean squared error vs. preprocessed photo (0–255 scale). Lower = closer.">MSE</span><span class="m-value" id="m-mse"></span></div>
+            <div class="metric"><span class="m-label">PSNR</span><span class="m-value" id="m-psnr"></span></div>
+            <div class="metric"><span class="m-label" title="Structural similarity (1 = identical).">SSIM</span><span class="m-value" id="m-ssim"></span></div>
+            <div class="metric"><span class="m-label" title="Canny 50/150 on both images, 2-px tolerance.">Edge F1</span><span class="m-value" id="m-edge"></span></div>
+            <div class="metric"><span class="m-label">Brush strokes</span><span class="m-value" id="m-strokes"></span></div>
+            <div class="metric"><span class="m-label">Generation time</span><span class="m-value" id="m-time"></span></div>
+          </div>
+          <p class="hint">Metrics measure fidelity to the photograph, not artistic quality. A painterly result is expected to score below the photo itself.</p>
+
+          <div class="details-grid">
+            <div class="card">
+              <h3>Greedy optimisation</h3>
+              <p id="opt-text" class="small-text"></p>
+              <svg id="opt-chart" class="chart" viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="Objective per iteration"></svg>
+            </div>
+            <div class="card">
+              <h3>Layers &amp; timing</h3>
+              <table class="table" id="layers-table"><thead><tr><th>Layer</th><th>Brush</th><th>Strokes</th><th>Avg length</th></tr></thead><tbody></tbody></table>
+              <ul id="timings" class="timings"></ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

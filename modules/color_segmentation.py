@@ -5,6 +5,7 @@ from __future__ import annotations
 import warnings
 from dataclasses import dataclass
 
+import cv2
 import numpy as np
 from sklearn.cluster import KMeans
 from sklearn.exceptions import ConvergenceWarning
@@ -24,8 +25,21 @@ class QuantizationResult:
         return int(self.palette.shape[0])
 
 
+def smooth_labels(labels: np.ndarray, ksize: int = 5) -> np.ndarray:
+    """Median-filter a label map to remove speckle from textured regions.
+
+    Labels are sorted by palette luminance, so the median of neighbouring
+    labels is a neighbouring (similar-brightness) cluster. ``ksize`` must be odd.
+    """
+    if ksize < 3 or ksize % 2 == 0:
+        raise ValueError("ksize must be an odd integer >= 3.")
+    if labels.max(initial=0) > 255:
+        raise ValueError("At most 256 labels are supported.")
+    return cv2.medianBlur(labels.astype(np.uint8), ksize).astype(np.int32)
+
+
 def kmeans_quantize(
-    img: np.ndarray, n_clusters: int = 8, sample_size: int = 20_000, seed: int = 0
+    img: np.ndarray, n_clusters: int = 8, sample_size: int = 20_000, seed: int = 0, smooth: int = 0
 ) -> QuantizationResult:
     """Cluster pixel colours with K-means and map every pixel to its centre.
 
@@ -62,10 +76,12 @@ def kmeans_quantize(
     remap = np.empty_like(order)
     remap[order] = np.arange(k)
     palette = centres[order]
-    labels = remap[labels].astype(np.int32)
+    labels = remap[labels].astype(np.int32).reshape(h, w)
+    if smooth:
+        labels = smooth_labels(labels, smooth)
 
-    quantized = palette[labels].reshape(h, w, 3)
-    return QuantizationResult(np.ascontiguousarray(quantized), labels.reshape(h, w), palette)
+    quantized = palette[labels]
+    return QuantizationResult(np.ascontiguousarray(quantized), labels, palette)
 
 
 def palette_swatch(palette: np.ndarray, swatch: int = 40) -> np.ndarray:

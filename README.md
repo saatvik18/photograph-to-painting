@@ -1,17 +1,14 @@
 # Edge-Aware Interactive Photograph-to-Painting Simulator
 
-Turns an uploaded photograph into a simulated painting. The painting is built from thousands of
-rendered brush strokes, not from a built-in cartoon or oil filter. Everything runs on the CPU with
-classical image processing (OpenCV, NumPy, scikit-learn, scikit-image) behind a Streamlit interface.
-There are no pretrained models, no GPU and no cloud services.
+Turns an uploaded photograph into a simulated painting made of thousands of rendered brush strokes,
+with Impressionist, oil-inspired and watercolor-inspired looks. Everything is classical computer
+vision on the CPU (OpenCV, NumPy, scikit-learn, scikit-image). There are no pretrained models, no GPU
+and no cloud services.
 
-## Objectives
-
-- Turn photos into stroke-based paintings in three simulated styles: Impressionist, oil-painting-inspired and watercolor-inspired.
-- Keep object boundaries intact with Canny edges and gradient-guided stroke orientation.
-- Offer a real, budgeted greedy optimiser that moves the strokes closer to the photo.
-- Report measured quality numbers (MSE, PSNR, SSIM, edge F1), processing time and stroke counts.
-- Run on an ordinary Windows laptop (developed on an Intel i5-1335U with 16 GB RAM and integrated graphics).
+Version 2 replaces the Streamlit dashboard with a **FastAPI backend and a plain HTML/CSS/JavaScript
+frontend**. It also replaces stroke generation with an **error-driven, multi-scale, curved-stroke
+painter**. The previous Streamlit version is kept on the Git branch `main` (see
+[Previous version](#previous-version)).
 
 ## Research inspiration, and how this differs
 
@@ -20,169 +17,277 @@ Interactive Optimization", *Computers & Graphics* 55 (2016)**.
 [Disney Research project page](https://la.disneyresearch.com/publication/large-scale-painting-of-photographs-by-interactive-optimization/) ·
 [authors' page / PDF](https://cs.dartmouth.edu/wjarosz/publications/prevost16large.html)
 
-In the paper, a person moves a tracked, computer-actuated **spray can** in front of a real wall. Cameras
-track the can, and an optimiser decides in real time how much paint to release so that the physical
-mural approaches the photograph.
+In the paper, a person moves a tracked, computer-actuated **spray can** in front of a wall. The system
+decides in real time how much paint to release so the physical mural approaches a photograph.
 
-**This project is a research-inspired software simulation, not a reproduction:**
+**This project is a software simulation inspired by that idea. It is not a reproduction:**
 
 | Original paper | This project |
 |---|---|
-| Physical spray paint, tracked hardware, camera feedback | Virtual strokes drawn on a digital canvas |
-| Spray-paint deposition model | Anti-aliased line strokes, with optional alpha and bristle texture |
-| Real-time optimisation of the paint amount while a person moves the can | Offline greedy search over single-stroke edits (colour, position, angle, size) under a fixed budget |
-| Human in the loop decides where to paint | The user changes parameters and regenerates; the optimiser picks regions by error |
+| Physical spray paint, tracked hardware, camera feedback | Virtual strokes on a digital canvas |
+| Spray deposition model | Anti-aliased polyline strokes: opaque, or soft and translucent |
+| Real-time optimisation of the paint amount while a person moves the can | Coarse-to-fine layers placed where the canvas still differs from the photo, then a bounded greedy search over single-stroke edits |
+| Human decides where to paint | User changes settings and regenerates; the algorithm picks regions by error |
 
-The "styles" are simulated looks produced by algorithms. They are not physically accurate models of paint media.
+The layered, error-driven stroke placement follows the classic approach of **Hertzmann, "Painterly
+Rendering with Curved Brush Strokes of Multiple Sizes" (SIGGRAPH 1998)**, adapted with Canny-edge
+stopping, structure-gated fine layers, soft watercolor glazes and stroke-height-map relief.
 
-## System requirements
+## Architecture
 
-- Windows 10/11 (also works on Linux/macOS with the usual path changes)
-- Python 3.11 (tested with 3.11.9; 3.12 should also work)
-- About 1 GB of disk space for the virtual environment
-- No GPU and no internet connection needed at runtime
+```
+photograph-to-painting/
+├── backend/
+│   └── main.py               # FastAPI app: REST API + serves the frontend
+├── frontend/
+│   ├── index.html            # single page UI
+│   ├── styles.css            # dark theme, responsive
+│   └── app.js                # upload, previews, jobs, comparison slider, metrics
+├── modules/                  # the image-processing algorithms (unchanged location)
+│   ├── preprocessing.py      # decoding/validation, colour conversion, resize, bilateral
+│   ├── edge_detection.py     # Canny, sensitivity mapping, edge proximity
+│   ├── color_segmentation.py # K-means palette, label smoothing
+│   ├── painting.py           # orientation field, multi-scale strokes, rendering, styles
+│   ├── optimization.py       # greedy stroke optimiser + objective
+│   ├── evaluation.py         # MSE, PSNR, SSIM, edge F1, timer
+│   └── pipeline.py           # prepare() / generate(): used by the backend, scripts and tests
+├── scripts/benchmark.py      # reproducible timing/metric run on any image
+├── tests/                    # pytest suite (synthetic images only) incl. API tests
+├── sample_images/README.md   # no photos bundled; use your own
+├── outputs/                  # benchmark --save writes here
+└── requirements.txt
+```
+
+The browser never processes images. `app.js` uploads the file, asks the backend for previews, submits a
+generation job, polls its real progress, and shows the PNG the backend produced. CPU work runs off the
+event loop: previews in Starlette's thread pool, paintings in a **single-worker executor**, so only one
+painting is computed at a time.
 
 ## Installation (Windows PowerShell)
+
+Requires Python 3.11 (tested with 3.11.9). From the project folder:
 
 ```powershell
 cd C:\Users\saatv\OneDrive\Desktop\photograph-to-painting
 py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-If `Activate.ps1` is blocked by the execution policy, either run
-`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, or skip activation and call
-`.\.venv\Scripts\python.exe` directly, as in the commands below.
+If you already have the `.venv` from version 1, run the same `pip install -r requirements.txt`. It
+adds FastAPI, Uvicorn, python-multipart and httpx. Streamlit and Matplotlib are no longer needed; any
+leftover copies in the venv are harmless.
 
-## Run the app
+## Run the application
 
 ```powershell
-.\.venv\Scripts\python.exe -m streamlit run app.py
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
-Then open http://localhost:8501 in a browser.
+Open **http://127.0.0.1:8000** in a browser. One command starts both the API and the frontend. Stop
+it with `Ctrl+C`. Interactive API docs are at http://127.0.0.1:8000/api/docs.
 
-## Run the tests
+## How to use it
+
+1. Drag a JPG/PNG onto the upload area, or click **browse** (30 MB maximum). The backend decodes the file to validate it. Renamed or corrupt files are rejected with a message.
+2. The **Analysis** row shows the original, the preprocessed image, the Canny edge map and the K-means segmentation with its palette. It updates when you change the working size, denoising, edge sensitivity or cluster count.
+3. Choose a style and adjust:
+   - **Detail preservation**: adds a finer brush layer and paints more small strokes on structures.
+   - **Stroke density** and **stroke size**.
+   - **Texture strength**: bristle grooves and impasto relief (oil, impressionist), or pigment granulation and paper grain (watercolor).
+   - **Edge awareness**: how strictly strokes stop at edges and colour changes.
+   - **Colour clusters** and **edge sensitivity**.
+   - **Paint with K-means palette**: off by default, so stroke colours come from the photo.
+   - **Watercolor outlines**: off by default.
+   - **Optimisation iteration budget**.
+   - **Advanced**: working size, randomness, seed, maximum strokes, edge weight.
+4. Click **Generate painting**. The progress bar shows real backend stages (painting layer and pass, optimiser iteration). The button is disabled while a job runs.
+5. Drag the **before/after slider**, read the metrics, layer table and timings, and use **Download PNG**. The download is the exact PNG produced by the job shown on screen.
+6. When you change a setting, a "Settings changed" badge appears until you regenerate. During regeneration the previous painting is hidden, so it cannot be mistaken for the new one.
+
+`scripts\benchmark.py` runs all styles on any photo from the command line:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\benchmark.py C:\path\to\photo.jpg --max-side 960 --save
+```
+
+## API
+
+All responses are JSON unless noted. Every `/api/*` response sends `Cache-Control: no-store`.
+
+| Method & path | Purpose |
+|---|---|
+| `GET /api/health` | `{"status":"ok","version":…,"active_jobs":n}` |
+| `GET /api/config` | Upload limit, styles and default settings (the frontend uses these) |
+| `POST /api/images` | `multipart/form-data` field `file`. Decodes and validates, returns `{image_id, filename, width, height}`. Errors: **400** empty/corrupt, **413** over 30 MB, **415** not a decodable JPG/PNG |
+| `POST /api/preview` | JSON `{image_id, max_side, bilateral, edge_sensitivity, n_clusters}`. Returns preprocessed, edge and segmentation PNGs as data URLs, plus the palette and Canny thresholds |
+| `POST /api/jobs` | JSON with the preview fields plus painting settings (see `/api/config` defaults). Returns **202** `{job_id, status:"queued", …}`. Errors: **404** unknown image, **422** invalid or out-of-range field, **429** a job is already running or queued |
+| `GET /api/jobs/{id}` | `status` (`queued`/`running`/`done`/`error`), `stage`, `progress` (0–1, from real pipeline callbacks), `error`. When done also returns `result` (metrics, strokes, timings, optimiser summary, layers, warnings) and `image_url`, `download_url`, `target_url` |
+| `GET /api/jobs/{id}/image.png` | The painting (PNG). **409** if not finished |
+| `GET /api/jobs/{id}/download` | Same PNG with `Content-Disposition: attachment` |
+| `GET /api/jobs/{id}/target.png` | The preprocessed photo this job painted from (used for the comparison) |
+
+Settings are validated with Pydantic (types, ranges, no unknown fields). Unexpected server errors
+return a generic message; tracebacks are logged server-side only and never include file paths in
+responses. Images and jobs are kept **in memory only**: the 8 most recent uploads and 16 most recent
+jobs, with no files written. Uploaded originals are downscaled to at most 2048 px on arrival.
+
+## Algorithms
+
+**Preprocessing** (`preprocessing.py`): Pillow decoding with format checks (JPEG/PNG only), size and
+megapixel limits, and EXIF orientation. Grayscale, 16-bit and palette images become RGB; RGBA is
+composited onto white. Images are resized with `INTER_AREA` to the working size (default 960 px,
+never upscaled), then optionally bilateral-filtered. Internally everything is RGB `uint8`; BGR is used
+only at explicit OpenCV boundaries.
+
+**Edges** (`edge_detection.py`): 5×5 Gaussian blur, then Canny with an L2 gradient. Sensitivity *s*
+maps to `high = 250 − 220·s` and `low = high/2`. A distance transform gives an edge-proximity map
+in [0, 1].
+
+**Colour** (`color_segmentation.py`): K-means (scikit-learn) on up to 20,000 sampled pixels, with the
+palette sorted by luminance. For display, labels are median-filtered to remove speckle. K-means borders
+are **not** used for drawing anything.
+
+**Painting** (`painting.py`):
+1. *Orientation field*: Sobel gradients feed a Gaussian-smoothed structure tensor, and strokes run perpendicular to the dominant gradient (along edges). In flat areas, where the gradient direction is undefined, a smooth, seeded, slowly varying direction field is used instead of one uniform angle.
+2. *Coarse-to-fine layers*: the base brush width is about 1/110 of the longest side × stroke size × a style factor. Layers use 2×, 1× and 0.5× that width, plus a finest layer at about 0.28× when detail preservation ≥ 0.45 (watercolor: 0.35× at ≥ 0.6). Each layer paints from the photo blurred in proportion to its brush size.
+3. *Error-driven placement*: cells about one brush wide. The first layer covers every cell. Later layers paint only cells whose mean colour error against that layer's reference exceeds a threshold set by detail preservation, lowered near Canny edges. Layers finer than the base brush need a much higher error away from edges, so photo noise and fine texture (grass, gravel) do not attract tiny strokes; they go to structures such as window frames, branches, roof lines and faces. Each stroke starts at the worst pixel in its cell.
+4. *Curved strokes*: traced in both directions along the orientation field, with a style-specific curvature filter. A stroke stops when it would:
+   - enter a Canny edge,
+   - reach a colour farther than a tolerance (set by edge awareness) from its own colour,
+   - reach a pixel the canvas already matches better,
+   - leave the image, or
+   - exceed its maximum length (shorter in high-gradient areas).
+
+   Strokes also get thinner near edges.
+5. *Colour*: sampled from the (blurred) photo by default, with small style-dependent value and hue jitter. Optionally snapped to the nearest K-means palette colour.
+6. *Rendering*: each stroke becomes a coverage mask, an anti-aliased thick polyline (Gaussian-blurred and partly transparent for watercolor), composited as `out = under + (colour − under)·mask`. Masks are cached and independent of where they are composited, so the optimiser can re-render any region **exactly**. Tests check this pixel for pixel.
+7. *Styles*:
+   - **Impressionist**: long (up to 5 widths), lively broken-colour strokes on a toned ground; light canvas grain and mild relief.
+   - **Oil-inspired**: shorter, opaque strokes in four layers on a toned ground; impasto relief and bristle grooves computed from a *stroke height map* (each stroke has its own height and later strokes cover earlier ones), scaled by texture strength.
+   - **Watercolor-inspired**: paints from an edge-preserving smoothed photo (OpenCV recursive edge-preserving filter, used only as the colour reference). The paper gets a first wash, then soft translucent glazes are added (two passes on the coarsest layer). Pigment variation is restrained: low-frequency flow plus fine granulation and paper tooth. No global blur and no K-means outlines. Optional outlines follow only connected Canny edge chains at least 3.5% of the image size long.
+
+**Greedy optimisation** (`optimization.py`):
+- *Objective*: edge-weighted MSE, `E = Σ w·Σ_c (P−T)² / (3·Σ w)`, with `w = 1 + edge_weight·proximity` and RGB in [0, 1].
+- *Each iteration*:
+  1. Sample a 16×16 block in proportion to its error.
+  2. Take the top-most stroke covering a pixel in that block.
+  3. Test *k* candidate edits: colour re-fit, shift of about one width, rotation within ±0.6 rad, length ×0.7–1.4, width within ½× to 2× of the original.
+  4. Re-render the affected rectangle exactly, and accept the best edit **only if E strictly decreases**.
+
+  E is therefore non-increasing, and the tests check this.
+- *Bounds*: edits are bounded so the optimiser refines strokes rather than turning the painting into the photo. The budget is capped (0–600 iterations in the UI, 60 s time limit).
+- *Reported*: E before and after, iterations, accepted edits and candidates. E is measured before the style finish. **A lower E means closer to the photo, not a better painting.**
+
+## Interpreting the metrics
+
+All metrics compare the final painting with the **preprocessed** photo it was painted from:
+- **MSE** (0–255 scale; lower is closer) and **PSNR** (dB; higher is closer).
+- **SSIM**: scikit-image, 7×7 window, averaged over channels; 1 means identical.
+- **Edge F1**: Canny with fixed thresholds 50/150 on both images, 2 px tolerance. Precision is the share of painting edges near a photo edge; recall is the share of photo edges reproduced. The thresholds are fixed so scores are comparable across settings.
+- **Generation time** (wall clock for strokes, optimisation, finish and evaluation) and **brush strokes** (strokes actually rendered).
+
+These measure **fidelity to the photograph**, not artistic quality. A deliberately loose painting
+should score lower. Use them to compare settings, and judge the look visually.
+
+## Tests and verification
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-## Example workflow
+Result on this machine: **87 passed** in about 50 s. The tests cover:
+- preprocessing and invalid inputs;
+- edges and K-means, including label smoothing;
+- all three styles;
+- coarse-to-fine layering, with fine strokes concentrating near edges and more detail meaning more strokes and higher edge F1;
+- curved strokes;
+- edge stopping, isolated with an independent edge map;
+- watercolor on a synthetic image with very noisy K-means boundaries: no darkening along them, outlines optional and limited to long edges, major boundaries kept;
+- palette mode, the reported stroke budget, and texture strength;
+- exact region re-rendering for every style;
+- optimiser monotonicity, a strict-improvement controlled case and bounded edits;
+- metrics;
+- every API endpoint: upload validation, 400/404/409/413/415/422/429 paths, a full generation round trip with PNG checks, changed settings giving a new result, and frontend serving.
 
-1. Upload a JPG or PNG. Previews of the preprocessed photo, the Canny edge map and the K-means segmentation (with its palette) appear right away.
-2. Adjust the preprocessing, edge sensitivity and number of colour clusters. The previews update live.
-3. Choose a style, then tune stroke density, length, width, randomness, edge awareness and the optimisation budget.
-4. Click **Generate painting**. You get a before/after view, metrics, the optimiser's error curve and a timing breakdown.
-5. Click **Download painting (PNG)**. If you change a setting afterwards, the app warns you that the result shown is out of date until you regenerate.
+pytest shows one deprecation warning from Starlette recommending `httpx2` for its TestClient; the tests
+pass with `httpx`.
 
-## Algorithms
+**Browser verification** (built-in browser, FastAPI server running): the page loaded with no console
+errors. These interactions were checked:
+- a renamed text file was rejected by the server (415), and a `.gif` by the client-side check;
+- a JPEG was dropped onto the upload area and the previews appeared;
+- Generate showed real stage progress;
+- three rapid clicks sent exactly **one** `POST /api/jobs` (confirmed in the server log);
+- the comparison slider dragged correctly;
+- metrics, the optimiser curve and the layer table rendered;
+- switching to Watercolor showed the stale badge, and regenerating with outlines produced a new painting;
+- the download endpoint returned a valid PNG byte-identical to the displayed painting, with an attachment filename;
+- at 375 px width the layout is a single column with no horizontal scroll.
 
-**Preprocessing** (`modules/preprocessing.py`): Pillow decoding of JPG/PNG, with format checks, a
-30 MB / 50 MP limit and EXIF orientation. Grayscale, 16-bit and palette images are converted to RGB;
-RGBA is composited onto white. The image is resized with `INTER_AREA` so the longest side is at most
-the chosen maximum (it is never upscaled). An optional OpenCV bilateral filter reduces noise while
-keeping edges. Internally all images are RGB `uint8`; BGR conversion is explicit (`rgb_to_bgr`).
+The browser's own "save file" dialog was not exercised; the download response was fetched and checked
+instead.
 
-**Edge detection** (`modules/edge_detection.py`): 5×5 Gaussian blur followed by Canny (L2 gradient).
-Sensitivity *s* in [0, 1] maps to `high = 250 − 220·s` and `low = high/2`. A distance transform turns
-the edges into a soft "edge proximity" map in [0, 1].
+## Measured results: old vs new (same inputs and settings)
 
-**Colour segmentation** (`modules/color_segmentation.py`): scikit-learn K-means is fitted on up to
-20,000 randomly sampled pixels (seeded), then every pixel is assigned to its nearest centre. K is
-reduced automatically when the image has fewer distinct colours. The palette is sorted by luminance.
+Inputs: the synthetic cottage scene (`tests/synthetic.py`, 960×640, seed 0, with a cottage, a busy tree,
+a fence and a textured field) and scikit-image's bundled `coffee` photo resized to 960×640. Working
+size 960, bilateral on, edge sensitivity 0.5, K = 8, each version's default painting settings,
+seed 42, 150 optimiser iterations × 4 candidates. Time = strokes + optimisation + finish. Measured on
+the development laptop (i5-1335U, 16 GB) on 2026-10-19.
 
-**Adaptive brush strokes** (`modules/painting.py`):
-- *Orientation*: Sobel gradients feed a Gaussian-smoothed structure tensor. The stroke direction is perpendicular to the dominant gradient, so strokes run along edges. In flat regions (where the gradient is weak) a 45° default plus random jitter is used.
-- *Placement*: three coarse-to-fine layers. The coarse layers use stratified, jittered-grid positions for full coverage. The fine layer samples positions in proportion to gradient magnitude, so detail areas get small strokes.
-- *Colour*: sampled at the stroke centre from the photo (lightly blurred) or from the K-means image, plus style-dependent jitter.
-- *Edge awareness*: near edges, strokes get up to 60% shorter and 50% thinner. Each stroke is then marched outward from its centre and cut off just before it *enters* a Canny edge, or reaches a pixel whose colour differs from the centre by more than a tolerance (in the spirit of Hertzmann-style stroke termination). Both effects scale with the *edge awareness* slider.
-- *Count*: `n ≈ density × style_multiplier × H × W / (length × width)`, capped by *Max strokes* (20,000 by default, 40,000 at most).
-- *Rendering*: each stroke is an anti-aliased thick `cv2.line` drawn on a tile that holds its whole footprint, then alpha-composited onto the canvas. Rendering is local and deterministic, so the optimiser can re-render any rectangle exactly. A test checks that the result is pixel-identical to a full render.
-- *Styles*:
-  - **Impressionist**: opaque, medium-length strokes with noticeable colour jitter and light canvas grain.
-  - **Oil-painting-inspired**: about 1.6× denser, shorter and wider strokes with light and dark "bristle" lines, plus an emboss-based relief that simulates impasto.
-  - **Watercolor-inspired**: broad strokes at 40% opacity from the K-means palette, on a light paper-toned ground. Then a Gaussian soften, slight desaturation and lightening, darkening along region borders (simulated pigment pooling) and paper grain.
-- *Underpainting*: a heavily down- and up-sampled copy of the colour source, which acts as a toned ground under the strokes.
-
-**Greedy optimisation** (`modules/optimization.py`):
-- *Objective*: edge-weighted MSE with RGB scaled to [0, 1], `E = Σ w·Σ_c (P−T)² / (3·Σ w)`, where `w = 1 + edge_weight × edge_proximity`.
-- *Each iteration*:
-  1. Sample a 16×16 block in proportion to its current error.
-  2. Pick the top-most stroke covering a pixel in that block.
-  3. Propose *k* candidate edits: colour re-fit to the mean target colour along the stroke, position shift, rotation, length/width scaling, or a combination.
-  4. Re-render only the affected rectangle exactly and compute ΔE.
-  5. Accept the best candidate only if ΔE < 0.
-
-  E therefore never increases, and the tests check this.
-- *Reported*: E before and after, iterations, accepted changes, candidates evaluated, time and the per-iteration curve. E is measured on the stroke canvas *before* the style finish.
-
-## Evaluation methodology (`modules/evaluation.py`)
-
-All metrics compare the final painting with the **preprocessed** photo (the resized and denoised image the strokes were fitted to):
-
-- **MSE**: mean over all pixels and channels on the 0–255 scale. **PSNR** is derived from it.
-- **SSIM**: `skimage.metrics.structural_similarity`, 7×7 window, `data_range=255`, averaged over channels. Reported as *n/a* if a side is smaller than 7 px.
-- **Edge preservation (F1)**: Canny with fixed thresholds 50/150 on both images.
-  - *Precision*: the share of painting edge pixels that lie within 2 px of a photo edge.
-  - *Recall*: the share of photo edge pixels that lie within 2 px of a painting edge.
-  - The score is undefined (*n/a*) if the photo has no edges.
-  - The thresholds are fixed so scores are comparable across settings.
-- **Processing time**: wall-clock `perf_counter` per stage. **Stroke count**: strokes actually rendered.
-
-**These metrics measure fidelity to the photograph, not artistic quality.** A deliberately painterly
-result scores worse than the photo itself. Use the metrics to compare settings, not to judge art.
-
-### Measured example (this development machine, not a benchmark)
-
-Default settings (800 px max side, density 2, length 18, width 5, randomness 0.3, edge awareness 0.7,
-150 optimisation iterations × 4 candidates, seed 42). The input was scikit-image's bundled `coffee`
-sample upscaled to 1200×800, so the working size was 800×533:
-
-| Style | Strokes | Generate + render | Optimise | Objective change | MSE | SSIM | Edge F1 |
+| Image / style | Version | Strokes | Time | MSE ↓ | PSNR ↑ | SSIM ↑ | Edge F1 ↑ |
 |---|---|---|---|---|---|---|---|
-| Impressionist | 9,476 | 0.72 s | 1.45 s | −2.6% | 504.7 | 0.374 | 0.500 |
-| Oil | 14,974 | 1.48 s | 5.27 s | −1.7% | 387.3 | 0.412 | 0.669 |
-| Watercolor | 4,307 | 0.55 s | 2.76 s | −4.3% | 1163.5 | 0.481 | 0.106 |
+| Cottage / Impressionist | old | 13,653 | 2.53 s | 587.4 | 20.44 | 0.372 | 0.443 |
+| | **new** | 20,062 | 6.95 s | 225.4 | 24.60 | 0.658 | 0.905 |
+| Cottage / Oil | old | 20,000 ¹ | 4.01 s | 463.8 | 21.47 | 0.371 | 0.778 |
+| | **new** | 15,682 | 5.88 s | 194.7 | 25.24 | 0.714 | 0.904 |
+| Cottage / Watercolor | old | 6,206 | 3.17 s | 869.2 | 18.74 | 0.673 | 0.239 |
+| | **new** | 9,198 | 7.46 s | 219.1 | 24.72 | 0.777 | 0.868 |
+| Coffee / Impressionist | old | 13,653 | 2.67 s | 505.5 | 21.09 | 0.372 | 0.502 |
+| | **new** | 25,856 | 8.04 s | 191.4 | 25.31 | 0.609 | 0.696 |
+| Coffee / Oil | old | 20,000 ¹ | 5.83 s | 374.1 | 22.40 | 0.414 | 0.660 |
+| | **new** | 18,926 | 6.50 s | 171.3 | 25.79 | 0.652 | 0.665 |
+| Coffee / Watercolor | old | 6,206 | 2.41 s | 1119.3 | 17.64 | 0.486 | 0.156 |
+| | **new** | 9,306 | 8.59 s | 263.3 | 23.93 | 0.640 | 0.410 |
 
-The first K-means call in a new process takes about 3 s longer while scikit-learn initialises its
-thread pool; later calls took about 0.2 s. Timings vary with image content and machine load.
+¹ The old version silently hit its 20,000-stroke cap. The new version reports a warning when its budget
+is reached; none were reached here.
 
-## Project architecture
+**Speed:** the new painter is roughly 1.1–3.6× slower, taking about 6–9 s per painting at 960 px
+including 150 optimiser iterations. In the browser test, a 900×600 image took 7.25 s (Impressionist,
+18,063 strokes) and 8.75 s (Watercolor, 8,290 strokes), including evaluation. A one-time warm-up of
+about 3 s happens on the first K-means call after the server starts. To speed things up, lower the
+working size, iteration budget or detail.
 
-```
-photograph-to-painting/
-├── app.py                     # Streamlit UI
-├── modules/
-│   ├── preprocessing.py       # loading, validation, colour conversion, resize, bilateral
-│   ├── edge_detection.py      # Canny, sensitivity mapping, edge proximity
-│   ├── color_segmentation.py  # K-means quantisation, palette swatch
-│   ├── painting.py            # orientation field, stroke generation, rendering, styles
-│   ├── optimization.py        # greedy stroke optimiser + objective
-│   └── evaluation.py          # MSE, PSNR, SSIM, edge F1, timer
-├── tests/                     # pytest suite on synthetic images (no external data)
-├── sample_images/README.md    # no photos bundled; use your own
-├── outputs/                   # optional place for saved results
-├── .streamlit/config.toml     # 30 MB upload limit
-├── requirements.txt
-└── README.md
-```
+**Visual assessment** (judged separately from the numbers):
+- *Watercolor*: the old output was blurred overall, drew dark contour lines along noisy K-means regions (cloud edges, horizon), lost the windows and painted the trunk red because of palette snapping. The new output has soft washes with no contour lines, and the windows, door, fence and trunk stay readable with natural colours.
+- *Oil*: the old output turned the fence, window muntins, roof edge and branches into mush. The new output keeps them, using large calm strokes in sky and hills, smaller strokes only on structure, and visible stroke relief.
+- *Impressionist*: directional strokes that vary across the sky instead of one uniform angle, with detail kept on the cottage and tree.
+- Better fidelity metrics partly reflect *more accurate structure*, not necessarily *better art*. The new paintings are closer to the photo by design: details are preserved and broad areas stay painterly.
+
+The optimiser lowered its objective by 0.85–1.65% in these runs and the browser test, with the
+default budget. That is a modest,
+genuine refinement, not a visible transformation.
 
 ## Known limitations
 
-- The optimiser is a small local greedy search. It cannot add, remove or reorder strokes, and with the default budget it changes only a few percent of the strokes, so the visual difference is usually subtle (a few percent lower objective). Larger budgets cost about 10–35 ms per iteration.
-- Strokes are straight lines. There are no curved spline strokes or real brush-footprint textures.
-- Styles are heuristic looks. The watercolor border darkening follows K-means region edges, so it can trace texture in busy backgrounds.
-- Stroke generation and rendering run in a Python loop over strokes. Up to the 40,000 cap this takes seconds, not milliseconds.
-- Very low-contrast photos produce few Canny edges, so edge awareness has less effect, and edge F1 can be undefined or unstable.
-- The app's UI was tested by hand in a browser with synthetic images. There are no automated browser tests; `AppTest` only covers the initial, pre-upload state.
+- Strokes are polylines with round caps; there is no real bristle simulation or paint mixing. Styles are heuristics.
+- The watercolor look comes from soft glazes and texture, not fluid simulation. With highly textured photos (wood grain, foliage) it simplifies texture into washes by design.
+- The greedy optimiser is local, keeps the stroke order fixed, and does not add or remove strokes. Its effect at default budgets is small.
+- Python loops over strokes dominate runtime. 20–30k strokes at 960 px take a few seconds; the 80k maximum is slower.
+- Jobs and uploads live in server memory. Restarting the server clears them, and the frontend asks you to re-upload.
+- The server is single-user by design: one painting at a time, at most 2 queued or running jobs (429 otherwise).
+- On narrow screens the settings panel follows the image and results, so you scroll down to reach the Generate button.
+- Browser testing was done in one Chromium-based browser; other browsers were not tested.
 
-## Future improvements
+## Previous version
 
-- Curved strokes that follow the orientation field (Hertzmann 1998-style spline strokes).
-- Optimiser moves that add and delete strokes, plus a perceptual (Lab or SSIM-based) objective.
-- Vectorised or batched rendering for higher stroke counts.
-- Interactive region masks, so the user can tell the optimiser where to spend its budget, closer to the paper's human-in-the-loop idea.
-- A side-by-side gallery for comparing several parameter sets.
+The Streamlit version is preserved, unchanged, on the Git branch `main` (commit `e7f6cfc`). The new
+work is on `feature/painting-quality-web-frontend`. To run the old version:
+
+```powershell
+git switch main
+.\.venv\Scripts\python.exe -m pip install streamlit matplotlib
+.\.venv\Scripts\python.exe -m streamlit run app.py
+```
