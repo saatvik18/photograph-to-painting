@@ -1,0 +1,8 @@
+numpy>=1.26
+opencv-python-headless>=4.9
+Pillow>=10.0
+scikit-learn>=1.4
+scikit-image>=0.22
+streamlit>=1.50
+matplotlib>=3.8
+pytest>=8.0

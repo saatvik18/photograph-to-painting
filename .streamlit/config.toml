@@ -1,0 +1,6 @@
+[server]
+# Matches MAX_UPLOAD_BYTES in modules/preprocessing.py
+maxUploadSize = 30
+
+[browser]
+gatherUsageStats = false
