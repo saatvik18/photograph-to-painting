@@ -9,7 +9,14 @@ const $ = (id) => document.getElementById(id);
 const PREP_KEYS = ["max_side", "bilateral", "edge_sensitivity", "n_clusters"];
 const ALLOWED_EXT = [".jpg", ".jpeg", ".png"];
 const ALLOWED_TYPES = ["image/jpeg", "image/png"];
-const STYLE_LABELS = { impressionist: "Impressionist", oil: "Oil-inspired", watercolor: "Watercolor" };
+const STYLE_LABELS = { impressionist: "Impressionist", oil: "Oil Painting", watercolor: "Watercolor" };
+// Settings a quality preset controls (visible ones move their sliders; the rest are hidden).
+const PRESET_VISIBLE = ["max_side", "detail", "density", "opt_iterations"];
+const TEXTURE_HINTS = {
+  impressionist: "Canvas grain and a light raised-paint effect on the strokes.",
+  oil: "Thickness of the paint: brush-hair grooves, raised impasto ridges, and how much each stroke's colour shifts along its length.",
+  watercolor: "Paper grain, pigment settling in the paper's dips, and the slightly darker dried edge of each wash.",
+};
 
 const state = {
   config: null,
@@ -22,6 +29,8 @@ const state = {
   jobSeq: 0,
   elapsedTimer: null,
   latest: null, // { jobId, settings, result, downloadUrl }
+  preset: "balanced", // or null when the user has customised preset-controlled settings
+  hidden: { opt_candidates: 4, max_strokes: 40000, edge_weight: 1.0 }, // not shown in the UI
 };
 
 // ------------------------------------------------------------------ utils
@@ -82,11 +91,75 @@ function updateOutputs() {
     const out = f.querySelector("output");
     if (input && out) out.textContent = (FORMAT[input.name] || ((v) => Number(v).toFixed(2)))(input.value);
   });
-  const isWater = currentStyle() === "watercolor";
+  const style = currentStyle();
+  const isWater = style === "watercolor";
   $("outlines").disabled = !isWater;
-  $("outlines-row").classList.toggle("disabled", !isWater);
-  $("outlines-row").title = isWater ? "" : "Only used by the Watercolor style";
+  show($("outlines-row"), isWater);
+  $("texture-hint").textContent = TEXTURE_HINTS[style];
+  appendRangeInfo($("texture-hint"), "texture");
+  $("n_clusters").disabled = false;
+  $("n_clusters").closest(".field").classList.toggle("dimmed", !$("use_palette").checked);
   $("seed").disabled = !$("fixed_seed").checked;
+}
+
+function appendRangeInfo(el, name) {
+  const input = $(name);
+  const d = state.config && state.config.defaults ? state.config.defaults[name] : null;
+  if (!input || d === null || d === undefined) return;
+  const fmt = FORMAT[name] || ((v) => String(v));
+  const span = document.createElement("span");
+  span.className = "range-info";
+  span.textContent = ` Range ${fmt(input.min)}–${fmt(input.max)}, default ${fmt(d)}.`;
+  el.appendChild(span);
+}
+
+function fillRangeInfo() {
+  document.querySelectorAll("span.range-info[data-for]").forEach((sp) => {
+    const name = sp.dataset.for;
+    const input = $(name);
+    const d = state.config.defaults[name];
+    const fmt = FORMAT[name] || ((v) => String(v));
+    sp.textContent = ` Range ${fmt(input.min)}–${fmt(input.max)}, default ${fmt(d)}.`;
+  });
+}
+
+function presetInfo(key) {
+  const p = state.config && state.config.presets ? state.config.presets[key] : null;
+  if (!p) return;
+  let text = p.description;
+  if (p.typical_seconds) text += ` Typically ${p.typical_seconds} per painting on a laptop CPU.`;
+  $("preset-desc").textContent = text;
+  const warn = $("preset-warn");
+  warn.textContent = key === "high" ? "High Quality can take noticeably longer, especially for portraits and busy photos." : "";
+  show(warn, key === "high");
+}
+
+function applyPreset(key) {
+  const p = state.config.presets[key];
+  if (!p) return;
+  for (const [k, v] of Object.entries(p.settings)) {
+    if (PRESET_VISIBLE.includes(k)) $(k).value = v;
+    else state.hidden[k] = v;
+  }
+  state.preset = key;
+  const r = document.querySelector(`input[name=preset][value="${key}"]`);
+  if (r) r.checked = true;
+  presetInfo(key);
+  updateOutputs();
+}
+
+function checkCustom() {
+  // If a preset-controlled slider no longer matches the active preset, mark settings as custom.
+  if (!state.preset) return;
+  const p = state.config.presets[state.preset].settings;
+  const differs = PRESET_VISIBLE.some((k) => Number($(k).value) !== Number(p[k]));
+  if (differs) {
+    const base = state.config.presets[state.preset].label;
+    document.querySelectorAll("input[name=preset]").forEach((r) => (r.checked = false));
+    $("preset-desc").textContent = `Custom settings (started from ${base}).`;
+    show($("preset-warn"), false);
+    state.preset = null;
+  }
 }
 
 function currentStyle() {
@@ -112,16 +185,17 @@ function readSettings() {
     use_palette: $("use_palette").checked,
     outlines: style === "watercolor" && $("outlines").checked,
     seed: $("fixed_seed").checked ? Math.max(0, Math.floor(num("seed") || 0)) : null,
-    max_strokes: num("max_strokes"),
+    max_strokes: state.hidden.max_strokes,
     opt_iterations: num("opt_iterations"),
-    opt_candidates: num("opt_candidates"),
-    edge_weight: num("edge_weight"),
+    opt_candidates: state.hidden.opt_candidates,
+    edge_weight: state.hidden.edge_weight,
   };
 }
 
 function applyDefaults(d) {
   for (const [k, v] of Object.entries(d)) {
     const el = $(k);
+    if (k in state.hidden) { state.hidden[k] = v; continue; }
     if (!el) {
       if (k === "style") {
         const r = document.querySelector(`input[name=style][value="${v}"]`);
@@ -235,9 +309,9 @@ async function runPreview() {
     $("pv-pre").src = r.preprocessed;
     $("pv-edges").src = r.edges;
     $("pv-seg").src = r.segmentation;
-    $("cap-pre").textContent = `Preprocessed (${r.width}×${r.height})`;
-    $("cap-edges").textContent = `Canny edges (${r.canny[0]}/${r.canny[1]}, ${(100 * r.edge_fraction).toFixed(1)}% px)`;
-    $("cap-seg").textContent = `K-means segmentation (K=${r.palette.length})`;
+    $("cap-pre").textContent = `Prepared photo (${r.width}×${r.height})`;
+    $("cap-edges").textContent = `Edges (${(100 * r.edge_fraction).toFixed(1)}% of pixels)`;
+    $("cap-seg").textContent = `Colours (${r.palette.length} groups)`;
     const pal = $("palette");
     pal.replaceChildren(...r.palette.map((c) => {
       const sp = document.createElement("span");
@@ -327,6 +401,9 @@ async function generate() {
 function renderResult(job) {
   const r = job.result;
   const m = r.metrics;
+  $("ck-edge").textContent = m.edge_f1 === null ? "" : `(Edge F1 ${fixed(m.edge_f1, 2)})`;
+  $("ck-time").textContent = `(${fixed(r.processing_seconds, 1)} s)`;
+  document.querySelectorAll("#checklist input").forEach((c) => (c.checked = false));
   $("m-mse").textContent = fixed(m.mse, 1);
   $("m-psnr").textContent = m.psnr === null ? "∞" : `${fixed(m.psnr, 2)} dB`;
   $("m-ssim").textContent = fixed(m.ssim, 3);
@@ -347,12 +424,12 @@ function renderResult(job) {
   const chart = $("opt-chart");
   chart.replaceChildren();
   if (!o) {
-    $("opt-text").textContent = "Disabled (0 iterations).";
+    $("opt-text").textContent = "Off (0 passes).";
   } else {
     $("opt-text").textContent =
-      `Objective (edge-weighted MSE, RGB in [0,1]): ${o.error_before.toFixed(6)} → ${o.error_after.toFixed(6)} ` +
-      `(${o.improvement_pct.toFixed(2)}% lower). ${o.iterations} iterations, ${o.accepted} accepted edits, ` +
-      `${o.candidates_evaluated} candidates tested in ${o.seconds.toFixed(2)} s. Lower means closer to the photo, not a better painting.`;
+      `${o.iterations} passes kept ${o.accepted} small stroke edits (${o.candidates_evaluated} tried) in ${o.seconds.toFixed(1)} s. ` +
+      `Difference from the photo (edge-weighted MSE) went ${o.error_before.toFixed(5)} → ${o.error_after.toFixed(5)} ` +
+      `(${o.improvement_pct.toFixed(2)}% lower). Edits are kept only if they lower this number — closer to the photo, not necessarily a nicer painting.`;
     drawChart(chart, o.history);
   }
 
@@ -415,12 +492,22 @@ function wire() {
   window.addEventListener("drop", (e) => e.preventDefault());
 
   const form = $("settings");
+  document.querySelectorAll("input[name=preset]").forEach((r) =>
+    r.addEventListener("change", (e) => {
+      e.stopPropagation();
+      applyPreset(r.value);
+      requestPreview();
+      updateStale();
+    }));
   form.addEventListener("input", (e) => {
+    if (e.target.name === "preset") return;
+    if (PRESET_VISIBLE.includes(e.target.name)) checkCustom();
     updateOutputs();
     if (PREP_KEYS.includes(e.target.name)) requestPreview();
     updateStale();
   });
   form.addEventListener("change", (e) => {
+    if (e.target.name === "preset") return;
     updateOutputs();
     if (PREP_KEYS.includes(e.target.name)) requestPreview();
     updateStale();
@@ -436,6 +523,8 @@ async function init() {
     state.config = await api("/api/config");
     $("max-mb").textContent = state.config.max_upload_mb;
     applyDefaults(state.config.defaults);
+    fillRangeInfo();
+    applyPreset(state.config.default_preset || "balanced");
   } catch (e) {
     setAlert($("upload-error"), `Could not load settings from the backend: ${e.message}`);
     updateOutputs();

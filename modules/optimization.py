@@ -119,7 +119,17 @@ def _propose(s: Stroke, target: np.ndarray, rng: np.random.Generator, w_lo: int,
     if kind in (0, 4):  # colour re-fit (mean target colour under the stroke) + small noise
         r, g, b = _mean_color_along(c, target)
         noise = rng.normal(0.0, 4.0, 3)
-        c = replace(c, color=tuple(int(np.clip(round(v + d), 0, 255)) for v, d in zip((r, g, b), noise)))
+        new_mean = np.array([r, g, b], np.float64) + noise
+        if c.color2 is None:
+            c = replace(c, color=tuple(int(np.clip(round(v), 0, 255)) for v in new_mean))
+        else:
+            # Two-tone stroke: move both ends by the same amount (keeps its gradient).
+            shift = new_mean - (np.array(c.color, np.float64) + np.array(c.color2, np.float64)) / 2.0
+            c = replace(
+                c,
+                color=tuple(int(np.clip(round(v + d), 0, 255)) for v, d in zip(c.color, shift)),
+                color2=tuple(int(np.clip(round(v + d), 0, 255)) for v, d in zip(c.color2, shift)),
+            )
     if kind in (1, 4):  # position shift (centre kept inside the image)
         step = max(1.0, s.width * 0.75)
         dx, dy = rng.normal(0, step, 2)

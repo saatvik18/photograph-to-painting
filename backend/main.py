@@ -118,7 +118,7 @@ job_admission = threading.Lock()
 class PreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     image_id: str = Field(min_length=1, max_length=64)
-    max_side: int = Field(960, ge=256, le=1280)
+    max_side: int = Field(800, ge=256, le=1280)
     bilateral: bool = True
     edge_sensitivity: float = Field(0.5, ge=0.0, le=1.0)
     n_clusters: int = Field(8, ge=2, le=24)
@@ -135,10 +135,40 @@ class GenerateRequest(PreviewRequest):
     use_palette: bool = False
     outlines: bool = False
     seed: Optional[int] = Field(42, ge=0, le=2**31 - 1)
-    max_strokes: int = Field(40_000, ge=1_000, le=80_000)
-    opt_iterations: int = Field(150, ge=0, le=600)
+    max_strokes: int = Field(60_000, ge=1_000, le=80_000)
+    opt_iterations: int = Field(100, ge=0, le=600)
     opt_candidates: int = Field(4, ge=2, le=8)
     edge_weight: float = Field(1.0, ge=0.0, le=5.0)
+
+
+# ------------------------------------------------------------------ presets
+# Quality presets only change speed/quality settings; style, texture and edge
+# choices are left as the user set them. typical_seconds = measured on the development
+# laptop (i5-1335U, 16 GB) for an 800x533 landscape and 800x800 portrait at that preset's
+# size, all three styles (see README); shown in the UI.
+PRESETS: dict[str, dict[str, Any]] = {
+    "fast": {
+        "label": "Fast",
+        "description": "Quick preview: smaller working image, fewer strokes, no refinement.",
+        "typical_seconds": "about 3-6 s",
+        "settings": {"max_side": 640, "detail": 0.4, "density": 0.8, "opt_iterations": 0,
+                     "opt_candidates": 2, "max_strokes": 20_000},
+    },
+    "balanced": {
+        "label": "Balanced",
+        "description": "Recommended everyday settings.",
+        "typical_seconds": "about 8-17 s",
+        "settings": {"max_side": 800, "detail": 0.6, "density": 1.0, "opt_iterations": 100,
+                     "opt_candidates": 4, "max_strokes": 60_000},
+    },
+    "high": {
+        "label": "High Quality",
+        "description": "Larger working image, more detail and strokes, more refinement. Takes noticeably longer.",
+        "typical_seconds": "about 40-55 s",
+        "settings": {"max_side": 1024, "detail": 0.8, "density": 1.2, "opt_iterations": 300,
+                     "opt_candidates": 6, "max_strokes": 80_000},
+    },
+}
 
 
 # ------------------------------------------------------------------ helpers
@@ -286,6 +316,8 @@ def config() -> dict:
         "formats": ["image/jpeg", "image/png"],
         "styles": {k: {"label": s.label, "description": s.description} for k, s in STYLES.items()},
         "defaults": GenerateRequest(image_id="x").model_dump(exclude={"image_id"}),
+        "presets": PRESETS,
+        "default_preset": "balanced",
     }
 
 

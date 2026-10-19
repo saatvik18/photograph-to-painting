@@ -1,5 +1,6 @@
 import math
 
+import cv2
 import numpy as np
 import pytest
 
@@ -11,6 +12,7 @@ from modules.painting import (
     STYLES,
     MaskCache,
     PaintingParams,
+    _vibrance,
     Stroke,
     build_ground,
     compute_orientation_field,
@@ -24,6 +26,7 @@ from modules.painting import (
     stroke_bboxes,
 )
 from modules.preprocessing import to_gray
+from synthetic import make_cottage_scene
 
 FAST = dict(stroke_scale=1.0, detail=0.6)
 
@@ -107,14 +110,16 @@ def test_fine_strokes_concentrate_on_structure(cottage):
     assert np.mean([s.width for s in fine]) < np.mean([s.width for s in coarse]) / 3
 
 
-def test_detail_preservation_increases_fine_strokes_and_edge_fidelity(cottage):
-    edges = detect_edges(cottage, 0.5)
-    lo = paint(cottage, edges, PaintingParams(style="oil", detail=0.1, seed=0))
-    hi = paint(cottage, edges, PaintingParams(style="oil", detail=0.9, seed=0))
-    assert len(hi.strokes) > len(lo.strokes)
-    f_lo = edge_preservation(cottage, lo.canvas).f1
-    f_hi = edge_preservation(cottage, hi.canvas).f1
-    assert f_hi > f_lo
+def test_detail_preservation_increases_fine_strokes_and_edge_fidelity():
+    # Needs a realistic size: at ~320 px the brushes are already at their 1.5 px
+    # minimum, so "detail" cannot add a finer layer and its effect is noise.
+    img = make_cottage_scene(640, 427, seed=1)
+    edges = detect_edges(img, 0.5)
+    lo = paint(img, edges, PaintingParams(style="oil", detail=0.1, seed=0))
+    hi = paint(img, edges, PaintingParams(style="oil", detail=0.9, seed=0))
+    assert len(hi.strokes) > len(lo.strokes) and len(hi.layers) > len(lo.layers)
+    e_lo, e_hi = edge_preservation(img, lo.canvas), edge_preservation(img, hi.canvas)
+    assert e_hi.recall > e_lo.recall and e_hi.f1 > e_lo.f1
 
 
 def test_render_single_stroke_colour_alpha_and_softness():
@@ -252,7 +257,9 @@ def test_texture_strength_changes_oil_finish(cottage):
     res = paint(cottage, edges, PaintingParams(style="oil", seed=0))
     flat = finish_painting(res.canvas, PaintingParams(style="oil", texture=0.0), edges, res.strokes)
     rough = finish_painting(res.canvas, PaintingParams(style="oil", texture=1.0), edges, res.strokes)
-    assert np.array_equal(flat, res.canvas)  # texture 0 = no relief / grain
+    # texture 0 = no relief / grain: only the (texture-independent) vibrance step remains
+    expected = np.clip(np.rint(_vibrance(res.canvas.astype(np.float32), STYLES["oil"].vibrance)), 0, 255).astype(np.uint8)
+    assert np.array_equal(flat, expected)
     assert np.abs(rough.astype(int) - flat.astype(int)).mean() > 1.0
     hm = render_height_map(res.strokes, cottage.shape[:2])
     assert hm.shape == cottage.shape[:2] and hm.dtype == np.float32 and 0 <= hm.min() and hm.max() <= 1
@@ -337,3 +344,100 @@ def test_optimization_zero_iterations_and_inputs_unchanged(cottage):
         optimize_strokes(cottage, res.base, res.strokes, res.canvas, edges, iterations=-1)
     with pytest.raises(ValueError):
         optimize_strokes(cottage, res.base, res.strokes, res.canvas, edges, candidates=0)
+
+
+# ---- v3: richer oil / better watercolor -----------------------------------
+
+def test_two_tone_stroke_blends_along_its_length():
+    base = np.zeros((40, 80, 3), np.uint8)
+    s = Stroke.line(40, 20, 0.0, 30, 30, 9, (250, 0, 0), color2=(0, 0, 250))
+    out = render_strokes(base, [s])
+    assert out[20, 12, 0] > 200 and out[20, 12, 2] < 50     # near the first point: colour
+    assert out[20, 68, 2] > 200 and out[20, 68, 0] < 50     # near the last point: colour2
+    assert 60 < out[20, 40, 0] < 190 and 60 < out[20, 40, 2] < 190  # blended in the middle
+
+
+def test_wet_edge_adds_pigment_at_the_rim_only():
+    base = np.full((60, 60, 3), 255, np.uint8)
+    plain = Stroke.line(30, 30, 0.0, 10, 10, 16, (0, 0, 0), alpha=0.5, softness=0.2)
+    wet = Stroke.line(30, 30, 0.0, 10, 10, 16, (0, 0, 0), alpha=0.5, softness=0.2, wet=0.5)
+    a, b = render_strokes(base, [plain]), render_strokes(base, [wet])
+    assert abs(int(a[30, 30, 0]) - int(b[30, 30, 0])) <= 2      # centre (full coverage) unchanged
+    rim = int(np.argmin(np.abs(a[:, 30, 0].astype(int) - 190)))  # a pixel in the fading rim
+    assert b[rim, 30, 0] < a[rim, 30, 0] - 3                     # darker there with wet edge
+
+
+def test_strokes_are_elongated_not_dabs():
+    # Textured image (like fur): colour changes quickly, which used to stop
+    # strokes almost immediately. Coarse strokes must now be clearly elongated.
+    rng = np.random.default_rng(0)
+    h, w = 200, 300
+    yy, xx = np.mgrid[0:h, 0:w]
+    stripes = 120 + 40 * np.sin(xx / 3.0 + 3 * np.sin(yy / 25.0)) + rng.normal(0, 12, (h, w))
+    img = np.clip(np.stack([stripes, stripes * 0.8, stripes * 0.6], -1), 0, 255).astype(np.uint8)
+    res = paint(img, detect_edges(img, 0.5), PaintingParams(style="oil", seed=0))
+    coarse = res.strokes[: res.layers[0].strokes]
+    ratio = np.array([s.length / s.width for s in coarse])
+    assert np.median(ratio) >= 1.5
+
+
+def test_wide_strokes_do_not_overhang_edges():
+    img = np.zeros((120, 160, 3), np.uint8)
+    img[:, :80] = (90, 90, 90)
+    img[:, 80:] = (110, 110, 110)  # weak step: colour rules alone would not stop strokes
+    edges = np.zeros((120, 160), np.uint8)
+    edges[:, 80] = 255
+    res = paint(img, edges, PaintingParams(style="oil", stroke_scale=2.5, edge_awareness=1.0, seed=0))
+    over = 0
+    for s in res.strokes:
+        xs = s.points[:, 0]
+        if xs.max() < 77:  # stroke entirely left of the edge ...
+            over += xs.max() + s.width / 2.0 > 81.5  # ... but its paint would cross it
+    assert over == 0
+
+
+def test_watercolor_detail_layer_is_crisper_and_from_the_photo(cottage):
+    edges = detect_edges(cottage, 0.5)
+    res = paint(cottage, edges, PaintingParams(style="watercolor", detail=0.8, seed=0))
+    spec = STYLES["watercolor"]
+    bounds = np.cumsum([0] + [l.strokes for l in res.layers])
+    first = res.strokes[bounds[0]:bounds[1]]
+    last = res.strokes[bounds[-2]:bounds[-1]]
+    assert last and all(s.softness == spec.detail_softness for s in last)
+    assert all(s.softness == spec.softness and s.wet > 0 for s in first)
+    assert np.mean([s.alpha for s in last]) > np.mean([s.alpha for s in first])
+
+
+def test_fine_strokes_reach_texture_without_canny_edges():
+    # Low-contrast fine stripes (fur-like) in the left half produce no Canny
+    # edges, but the texture-energy detail map still sends fine strokes there.
+    h, w = 240, 360
+    img = np.full((h, w, 3), 150, np.uint8)
+    xx = np.arange(w // 2)
+    stripe = (150 + 22 * np.sign(np.sin(xx / 1.6))).astype(np.uint8)
+    img[:, : w // 2] = stripe[None, :, None]
+    edges = detect_edges(img, 0.5)
+    assert not edges[:, : w // 2 - 10].any()
+    res = paint(img, edges, PaintingParams(style="oil", detail=0.9, seed=0))
+    bounds = np.cumsum([0] + [l.strokes for l in res.layers])
+    fine = res.strokes[bounds[-2]:bounds[-1]]
+    xs = np.array([s.center[0] for s in fine])
+    assert len(fine) > 20 and (xs < w // 2).mean() > 0.8
+
+
+def test_oil_vibrance_raises_muted_saturation_without_clipping():
+    img = np.array([[[150, 130, 120], [250, 20, 20]]], np.uint8).repeat(4, 0)
+    out = _vibrance(img.astype(np.float32), 0.15)
+    hsv_in = cv2.cvtColor(img, cv2.COLOR_RGB2HSV).astype(int)
+    hsv_out = cv2.cvtColor(np.clip(out, 0, 255).astype(np.uint8), cv2.COLOR_RGB2HSV).astype(int)
+    assert hsv_out[0, 0, 1] > hsv_in[0, 0, 1]          # muted colour gets richer
+    assert hsv_out[0, 1, 1] - hsv_in[0, 1, 1] <= 6     # already vivid colour barely changes
+
+
+def test_same_seed_is_deterministic_for_every_style(cottage):
+    edges = detect_edges(cottage, 0.5)
+    for style in STYLES:
+        p = PaintingParams(style=style, seed=11)
+        a = finish_painting(paint(cottage, edges, p).canvas, p, edges)
+        b = finish_painting(paint(cottage, edges, p).canvas, p, edges)
+        assert np.array_equal(a, b), style

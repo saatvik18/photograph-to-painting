@@ -12,7 +12,7 @@
       <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M6 24c4 0 6-3 6-6s3-6 7-6c2 0 4 1 5 3" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="24" cy="21" r="3.2" fill="currentColor"/></svg>
       <div>
         <h1>Edge-Aware Photograph-to-Painting Simulator</h1>
-        <p class="subtitle">Adaptive multi-scale brush strokes with Canny edges, K-means colour, Sobel-guided orientation and a budgeted greedy optimiser. Classical computer vision, CPU only.</p>
+        <p class="subtitle">Turns a photo into a painting made of thousands of real brush strokes, painted coarse-to-fine and guided by the photo's edges and structure. Classical computer vision, runs on your CPU.</p>
       </div>
     </div>
     <details class="about">
@@ -20,7 +20,7 @@
       <div class="about-body">
         <p>Inspired by <em>Large-Scale Painting of Photographs by Interactive Optimization</em> (Prévost, Jacobson, Jarosz &amp; Sorkine-Hornung, Computers &amp; Graphics 2016) —
           <a href="https://la.disneyresearch.com/publication/large-scale-painting-of-photographs-by-interactive-optimization/" target="_blank" rel="noopener">Disney Research project page</a>.</p>
-        <p>That work drives a physical, tracked spray can and optimises paint deposition in real time. This app is a <strong>software simulation inspired by it, not a reproduction</strong>: it paints virtual strokes coarse-to-fine where the canvas still differs from the photo, then refines individual strokes with a small greedy search. Styles are simulated looks, not physical paint models.</p>
+        <p>That work drives a physical, tracked spray can and optimises paint deposition in real time. This app is a <strong>software simulation inspired by it, not a reproduction</strong>: it paints virtual strokes coarse-to-fine where the canvas still differs from the photo, then fine-tunes individual strokes with a small greedy search. Styles are simulated looks, not physical paint models.</p>
       </div>
     </details>
   </header>
@@ -30,64 +30,69 @@
     <aside class="panel controls" aria-label="Settings">
       <form id="settings" autocomplete="off" novalidate>
         <section class="group">
-          <h2>Style</h2>
+          <h2>Quality</h2>
+          <div class="presets" role="radiogroup" aria-label="Quality preset">
+            <label class="preset"><input type="radio" name="preset" value="fast"><span>Fast</span></label>
+            <label class="preset"><input type="radio" name="preset" value="balanced" checked><span>Balanced</span></label>
+            <label class="preset"><input type="radio" name="preset" value="high"><span>High Quality</span></label>
+          </div>
+          <p id="preset-desc" class="hint"></p>
+          <p id="preset-warn" class="hint warn-text" hidden></p>
+        </section>
+
+        <section class="group">
+          <h2>Painting style</h2>
           <div class="style-cards" role="radiogroup" aria-label="Painting style">
-            <label class="style-card"><input type="radio" name="style" value="impressionist" checked><span class="sc-title">Impressionist</span><span class="sc-desc">Visible directional strokes, broken colour</span></label>
-            <label class="style-card"><input type="radio" name="style" value="oil"><span class="sc-title">Oil-inspired</span><span class="sc-desc">Layered opaque strokes, impasto texture</span></label>
-            <label class="style-card"><input type="radio" name="style" value="watercolor"><span class="sc-title">Watercolor</span><span class="sc-desc">Soft glazed washes on paper</span></label>
+            <label class="style-card"><input type="radio" name="style" value="impressionist" checked><span class="sc-title">Impressionist</span><span class="sc-desc">Visible directional strokes, lively broken colour</span></label>
+            <label class="style-card"><input type="radio" name="style" value="oil"><span class="sc-title">Oil Painting</span><span class="sc-desc">Layered opaque strokes with paint texture</span></label>
+            <label class="style-card"><input type="radio" name="style" value="watercolor"><span class="sc-title">Watercolor</span><span class="sc-desc">Soft translucent washes on paper</span></label>
           </div>
         </section>
 
         <section class="group">
-          <h2>Brushwork</h2>
-          <div class="field"><label for="detail">Detail preservation</label><output for="detail"></output>
+          <h2>Main settings</h2>
+          <div class="field"><label for="detail">Detail</label><output for="detail"></output>
             <input type="range" id="detail" name="detail" min="0" max="1" step="0.05">
-            <p class="hint">Higher adds a finer brush layer and paints more small strokes on structures.</p></div>
-          <div class="field"><label for="density">Stroke density</label><output for="density"></output>
-            <input type="range" id="density" name="density" min="0.25" max="3" step="0.05"></div>
-          <div class="field"><label for="stroke_scale">Stroke size</label><output for="stroke_scale"></output>
-            <input type="range" id="stroke_scale" name="stroke_scale" min="0.5" max="2.5" step="0.05"></div>
-          <div class="field"><label for="texture">Texture strength</label><output for="texture"></output>
-            <input type="range" id="texture" name="texture" min="0" max="1" step="0.05"></div>
-          <div class="field"><label for="edge_awareness">Edge awareness</label><output for="edge_awareness"></output>
+            <p class="hint">How much small detail is kept. Higher keeps eyes, hair, branches and lettering sharper but adds strokes and time.<span class="range-info" data-for="detail"></span></p></div>
+          <div class="field"><label for="density">Brush amount</label><output for="density"></output>
+            <input type="range" id="density" name="density" min="0.5" max="2" step="0.05">
+            <p class="hint">How many brush strokes are laid down. Higher covers the canvas more densely; lower lets the background show between strokes.<span class="range-info" data-for="density"></span></p></div>
+          <div class="field"><label for="stroke_scale">Brush size</label><output for="stroke_scale"></output>
+            <input type="range" id="stroke_scale" name="stroke_scale" min="0.5" max="2.5" step="0.05">
+            <p class="hint">Overall size of the brush. Larger gives a bolder, looser painting; smaller gives a tighter, more detailed one.<span class="range-info" data-for="stroke_scale"></span></p></div>
+          <div class="field"><label for="texture">Paint texture</label><output for="texture"></output>
+            <input type="range" id="texture" name="texture" min="0" max="1" step="0.05">
+            <p class="hint" id="texture-hint"></p></div>
+          <div class="field"><label for="edge_awareness">Keep edges sharp</label><output for="edge_awareness"></output>
             <input type="range" id="edge_awareness" name="edge_awareness" min="0" max="1" step="0.05">
-            <p class="hint">How strictly strokes stop at edges and colour changes.</p></div>
-          <label class="toggle" id="outlines-row"><input type="checkbox" id="outlines" name="outlines"><span>Watercolor outlines <small>(long edges only)</small></span></label>
+            <p class="hint">How strictly strokes stop at object outlines. Higher keeps shapes crisp; lower lets paint flow across edges for a looser look.<span class="range-info" data-for="edge_awareness"></span></p></div>
+          <label class="toggle" id="outlines-row"><input type="checkbox" id="outlines" name="outlines"><span>Delicate outlines <small>(watercolor only — thin lines along major edges)</small></span></label>
         </section>
 
-        <section class="group">
-          <h2>Edges &amp; colour</h2>
-          <div class="field"><label for="edge_sensitivity">Edge sensitivity</label><output for="edge_sensitivity"></output>
-            <input type="range" id="edge_sensitivity" name="edge_sensitivity" min="0" max="1" step="0.05"></div>
-          <div class="field"><label for="n_clusters">Colour clusters (K)</label><output for="n_clusters"></output>
-            <input type="range" id="n_clusters" name="n_clusters" min="2" max="24" step="1"></div>
-          <label class="toggle"><input type="checkbox" id="use_palette" name="use_palette"><span>Paint with K-means palette colours</span></label>
-        </section>
-
-        <section class="group">
-          <h2>Optimisation</h2>
-          <div class="field"><label for="opt_iterations">Iteration budget</label><output for="opt_iterations"></output>
+        <details class="group advanced" id="advanced">
+          <summary>Advanced settings</summary>
+          <div class="field"><label for="edge_sensitivity">Edge detail</label><output for="edge_sensitivity"></output>
+            <input type="range" id="edge_sensitivity" name="edge_sensitivity" min="0" max="1" step="0.05">
+            <p class="hint">How many outlines are detected (see the Edges preview). Higher also finds faint edges that strokes will then respect.<span class="range-info" data-for="edge_sensitivity"></span></p></div>
+          <label class="toggle"><input type="checkbox" id="use_palette" name="use_palette"><span>Use a limited colour palette</span></label>
+          <div class="field"><label for="n_clusters">Colour variety</label><output for="n_clusters"></output>
+            <input type="range" id="n_clusters" name="n_clusters" min="2" max="24" step="1">
+            <p class="hint">Number of paint colours in the limited palette (shown in the Colours preview). Only changes the painting when the limited palette is on.<span class="range-info" data-for="n_clusters"></span></p></div>
+          <div class="field"><label for="opt_iterations">Quality refinement</label><output for="opt_iterations"></output>
             <input type="range" id="opt_iterations" name="opt_iterations" min="0" max="600" step="10">
-            <p class="hint">0 disables it. Each iteration tests candidate edits of one stroke.</p></div>
-          <div class="field"><label for="opt_candidates">Candidates per iteration</label><output for="opt_candidates"></output>
-            <input type="range" id="opt_candidates" name="opt_candidates" min="2" max="8" step="1"></div>
-        </section>
-
-        <details class="group advanced">
-          <summary>Advanced</summary>
-          <div class="field"><label for="max_side">Working size (longest side, px)</label><output for="max_side"></output>
-            <input type="range" id="max_side" name="max_side" min="256" max="1280" step="32"></div>
-          <label class="toggle"><input type="checkbox" id="bilateral" name="bilateral"><span>Bilateral denoising</span></label>
-          <div class="field"><label for="randomness">Randomness</label><output for="randomness"></output>
-            <input type="range" id="randomness" name="randomness" min="0" max="1" step="0.05"></div>
-          <div class="field"><label for="edge_weight">Edge weight in objective</label><output for="edge_weight"></output>
-            <input type="range" id="edge_weight" name="edge_weight" min="0" max="5" step="0.5"></div>
-          <div class="field"><label for="max_strokes">Max strokes</label><output for="max_strokes"></output>
-            <input type="range" id="max_strokes" name="max_strokes" min="1000" max="80000" step="1000"></div>
+            <p class="hint">Extra fine-tuning passes that nudge single strokes closer to the photo. The effect is subtle and mostly invisible; it mainly adds time. 0 turns it off.<span class="range-info" data-for="opt_iterations"></span></p></div>
+          <div class="field"><label for="max_side">Image quality</label><output for="max_side"></output>
+            <input type="range" id="max_side" name="max_side" min="256" max="1280" step="32">
+            <p class="hint">Size the photo is painted at (longest side). Larger is sharper but slower; time grows roughly with the number of pixels.<span class="range-info" data-for="max_side"></span></p></div>
+          <div class="field"><label for="randomness">Stroke variation</label><output for="randomness"></output>
+            <input type="range" id="randomness" name="randomness" min="0" max="1" step="0.05">
+            <p class="hint">How much stroke position, direction, length and colour vary. 0 is very regular; higher is more lively and hand-made.<span class="range-info" data-for="randomness"></span></p></div>
+          <label class="toggle"><input type="checkbox" id="bilateral" name="bilateral"><span>Reduce image noise <small>(smooths grain before painting, keeps edges)</small></span></label>
           <div class="seed-row">
-            <label class="toggle"><input type="checkbox" id="fixed_seed" checked><span>Fixed seed</span></label>
-            <input type="number" id="seed" name="seed" min="0" max="2147483647" step="1" aria-label="Seed">
+            <label class="toggle"><input type="checkbox" id="fixed_seed" checked><span>Repeatable result</span></label>
+            <input type="number" id="seed" name="seed" min="0" max="2147483647" step="1" aria-label="Seed number">
           </div>
+          <p class="hint">With the same seed and settings you get exactly the same painting. Turn off for a different variation each time.</p>
         </details>
       </form>
 
@@ -116,12 +121,12 @@
       <div id="upload-error" class="alert error" role="alert" hidden></div>
 
       <div id="previews" class="panel previews" hidden>
-        <div class="panel-head"><h2>Analysis</h2><span id="preview-status" class="muted" aria-live="polite"></span></div>
+        <div class="panel-head"><h2>What the painter sees</h2><span id="preview-status" class="muted" aria-live="polite"></span></div>
         <div class="preview-grid">
           <figure><div class="thumb"><img id="pv-original" alt="Original photograph"></div><figcaption>Original</figcaption></figure>
-          <figure><div class="thumb"><img id="pv-pre" alt="Preprocessed photograph"></div><figcaption id="cap-pre">Preprocessed</figcaption></figure>
-          <figure><div class="thumb"><img id="pv-edges" alt="Canny edge map"></div><figcaption id="cap-edges">Canny edges</figcaption></figure>
-          <figure><div class="thumb"><img id="pv-seg" alt="K-means colour segmentation"></div><figcaption id="cap-seg">K-means segmentation</figcaption>
+          <figure><div class="thumb"><img id="pv-pre" alt="Prepared photograph"></div><figcaption id="cap-pre">Prepared photo</figcaption></figure>
+          <figure><div class="thumb"><img id="pv-edges" alt="Detected edges"></div><figcaption id="cap-edges">Edges</figcaption></figure>
+          <figure><div class="thumb"><img id="pv-seg" alt="Colour groups"></div><figcaption id="cap-seg">Colours</figcaption>
             <div id="palette" class="palette" aria-label="Palette"></div></figure>
         </div>
         <div id="preview-error" class="alert error" role="alert" hidden></div>
@@ -142,7 +147,7 @@
         <div id="output" hidden>
           <div class="compare" id="compare">
             <img id="cmp-after" alt="Generated painting">
-            <div class="cmp-before-wrap" id="cmp-before-wrap"><img id="cmp-before" alt="Preprocessed photograph"></div>
+            <div class="cmp-before-wrap" id="cmp-before-wrap"><img id="cmp-before" alt="Prepared photograph"></div>
             <div class="cmp-handle" id="cmp-handle" aria-hidden="true"><span></span></div>
             <span class="cmp-label left">Photo</span><span class="cmp-label right">Painting</span>
             <input type="range" id="cmp-range" min="0" max="100" value="50" aria-label="Before/after comparison position">
@@ -155,25 +160,41 @@
           <div id="warnings" class="alert warn" hidden></div>
 
           <div class="metrics">
-            <div class="metric"><span class="m-label" title="Mean squared error vs. preprocessed photo (0–255 scale). Lower = closer.">MSE</span><span class="m-value" id="m-mse"></span></div>
-            <div class="metric"><span class="m-label">PSNR</span><span class="m-value" id="m-psnr"></span></div>
-            <div class="metric"><span class="m-label" title="Structural similarity (1 = identical).">SSIM</span><span class="m-value" id="m-ssim"></span></div>
-            <div class="metric"><span class="m-label" title="Canny 50/150 on both images, 2-px tolerance.">Edge F1</span><span class="m-value" id="m-edge"></span></div>
-            <div class="metric"><span class="m-label">Brush strokes</span><span class="m-value" id="m-strokes"></span></div>
-            <div class="metric"><span class="m-label">Generation time</span><span class="m-value" id="m-time"></span></div>
+            <div class="metric"><span class="m-label">Brush strokes</span><span class="m-value" id="m-strokes"></span><span class="m-help">strokes actually painted</span></div>
+            <div class="metric"><span class="m-label">Generation time</span><span class="m-value" id="m-time"></span><span class="m-help">measured on this computer</span></div>
+            <div class="metric"><span class="m-label">Edges kept (Edge F1)</span><span class="m-value" id="m-edge"></span><span class="m-help">0–1: how many photo outlines reappear</span></div>
+            <div class="metric"><span class="m-label">Structure match (SSIM)</span><span class="m-value" id="m-ssim"></span><span class="m-help">0–1: similarity of shapes and shading</span></div>
+            <div class="metric"><span class="m-label">Pixel difference (MSE)</span><span class="m-value" id="m-mse"></span><span class="m-help">lower = colours closer to the photo</span></div>
+            <div class="metric"><span class="m-label">Signal-to-noise (PSNR)</span><span class="m-value" id="m-psnr"></span><span class="m-help">higher = closer to the photo</span></div>
           </div>
-          <p class="hint">Metrics measure fidelity to the photograph, not artistic quality. A painterly result is expected to score below the photo itself.</p>
+          <div class="note">
+            <strong>Similarity is not artistic quality.</strong> These numbers only say how close the painting is to the photo.
+            A painting is <em>supposed</em> to differ from the photo, so a lower SSIM or higher MSE does not mean a worse painting —
+            judge the look with your own eyes (the checklist below helps).
+          </div>
 
           <div class="details-grid">
             <div class="card">
-              <h3>Greedy optimisation</h3>
-              <p id="opt-text" class="small-text"></p>
-              <svg id="opt-chart" class="chart" viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="Objective per iteration"></svg>
+              <h3>Quality checklist <small class="muted">— your own judgement</small></h3>
+              <ul class="checklist" id="checklist">
+                <li><label><input type="checkbox"> Important details remain recognisable (faces, eyes, text, small objects)</label></li>
+                <li><label><input type="checkbox"> Edges are reasonably preserved <span class="muted" id="ck-edge"></span></label></li>
+                <li><label><input type="checkbox"> Colours look natural</label></li>
+                <li><label><input type="checkbox"> Brushwork is visible and suits the chosen style</label></li>
+                <li><label><input type="checkbox"> No excessive blur, artefacts or unnatural outlines</label></li>
+                <li><label><input type="checkbox"> Generation time is reasonable <span class="muted" id="ck-time"></span></label></li>
+              </ul>
+              <p class="hint">Tick what you agree with. Nothing here is scored automatically; the numbers in grey are the measured values for reference.</p>
             </div>
             <div class="card">
-              <h3>Layers &amp; timing</h3>
-              <table class="table" id="layers-table"><thead><tr><th>Layer</th><th>Brush</th><th>Strokes</th><th>Avg length</th></tr></thead><tbody></tbody></table>
-              <ul id="timings" class="timings"></ul>
+              <h3>Quality refinement</h3>
+              <p id="opt-text" class="small-text"></p>
+              <svg id="opt-chart" class="chart" viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="Refinement objective per pass"></svg>
+              <details class="more">
+                <summary>Layers &amp; timing</summary>
+                <table class="table" id="layers-table"><thead><tr><th>Layer</th><th>Brush</th><th>Strokes</th><th>Avg length</th></tr></thead><tbody></tbody></table>
+                <ul id="timings" class="timings"></ul>
+              </details>
             </div>
           </div>
         </div>

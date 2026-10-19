@@ -190,3 +190,37 @@ def test_frontend_is_served(client):
     assert r.status_code == 200 and "Generate painting" in r.text
     for path in ("/app.js", "/styles.css"):
         assert client.get(path).status_code == 200
+
+
+def test_presets_are_valid_and_balanced_is_default(client):
+    c = client.get("/api/config").json()
+    assert set(c["presets"]) == {"fast", "balanced", "high"} and c["default_preset"] == "balanced"
+    for key, p in c["presets"].items():
+        assert p["label"] and p["description"]
+        backend.GenerateRequest(image_id="x", **p["settings"])  # every preset passes validation
+    for k, v in c["presets"]["balanced"]["settings"].items():
+        assert c["defaults"][k] == v
+    fast, high = c["presets"]["fast"]["settings"], c["presets"]["high"]["settings"]
+    assert fast["max_side"] < high["max_side"] and fast["opt_iterations"] < high["opt_iterations"]
+
+
+def test_large_image_upload_is_accepted_and_downscaled(client):
+    rng = np.random.default_rng(0)
+    big = np.clip(rng.normal(128, 40, (3000, 4000, 3)), 0, 255).astype(np.uint8)  # 12 MP
+    data = _png(big, "JPEG")
+    assert len(data) < 30 * 1024 * 1024
+    r = client.post("/api/images", files={"file": ("big.jpg", data, "image/jpeg")})
+    assert r.status_code == 201 and (r.json()["width"], r.json()["height"]) == (4000, 3000)
+    stored = backend.images.get(r.json()["image_id"])
+    assert max(stored.image.shape[:2]) == backend.STORE_MAX_SIDE
+    p = client.post("/api/preview", json={"image_id": r.json()["image_id"], "max_side": 640}).json()
+    assert (p["width"], p["height"]) == (640, 480)
+
+
+def test_frontend_has_simplified_controls(client):
+    html = client.get("/").text
+    for label in ["Detail", "Brush amount", "Brush size", "Paint texture", "Keep edges sharp",
+                  "Advanced settings", "Fast", "Balanced", "High Quality", "Quality checklist"]:
+        assert label in html, label
+    for removed in ["Optimizer effort", "Edge priority", 'id="max_strokes"', 'id="opt_candidates"']:
+        assert removed not in html, removed

@@ -72,6 +72,12 @@ class StyleSpec:
     relief: float  # impasto relief amplitude (x texture)
     edge_thin: float  # how much strokes thin near edges (x edge awareness)
     ground_wash: float  # watercolor: opacity of the initial wash on the paper
+    min_len_widths: float  # strokes run at least this many widths before colour rules may stop them
+    color_gradient: float  # 0..1: stroke colour blends toward the photo colour at each end ("paint loading")
+    wet_edge: float  # watercolor: extra pigment where a wash fades out (dried-edge look)
+    detail_softness: float  # softness of strokes finer than the base brush
+    detail_alpha: float  # opacity of strokes finer than the base brush
+    vibrance: float  # gentle saturation boost of muted colours in the finish
 
 
 STYLES: dict[str, StyleSpec] = {
@@ -97,35 +103,49 @@ STYLES: dict[str, StyleSpec] = {
         relief=0.45,
         edge_thin=0.35,
         ground_wash=0.0,
+        # Impressionist is kept as it was (no two-tone colour, no minimum
+        # length, no vibrance); it only shares the edge-overhang and detail-map fixes.
+        min_len_widths=0.0,
+        color_gradient=0.0,
+        wet_edge=0.0,
+        detail_softness=0.0,
+        detail_alpha=1.0,
+        vibrance=0.0,
     ),
     "oil": StyleSpec(
         key="oil",
-        label="Oil-inspired",
-        description="Opaque, directional strokes in coarse, medium and fine layers with bristle texture and "
-        "impasto relief from the stroke height map.",
+        label="Oil Painting",
+        description="Opaque, elongated directional strokes in coarse, medium and fine layers; two-tone "
+        "'loaded brush' colour, bristle grooves and subtle impasto relief.",
         width_mult=1.0,
-        length_mult=3.2,
+        length_mult=4.0,
         alpha=1.0,
         softness=0.0,
         curvature=0.75,
         value_jitter=0.025,
         hue_jitter=0.012,
         bristle=0.16,
-        layer_scales=(2.2, 1.1, 0.55),
+        layer_scales=(2.0, 1.0, 0.5),
         layer_passes=(1, 1, 1),
         fine_scale=0.28,
         fine_detail_min=0.45,
         ground="toned",
         smooth_reference=False,
-        relief=1.0,
+        relief=0.8,
         edge_thin=0.35,
         ground_wash=0.0,
+        min_len_widths=1.8,
+        color_gradient=0.55,
+        wet_edge=0.0,
+        detail_softness=0.0,
+        detail_alpha=1.0,
+        vibrance=0.15,
     ),
     "watercolor": StyleSpec(
         key="watercolor",
-        label="Watercolor-inspired",
-        description="Soft translucent washes glazed on white paper, painted from an edge-preserving smoothed "
-        "photo, with restrained pigment granulation. Outlines optional.",
+        label="Watercolor",
+        description="Soft translucent washes glazed on paper with dried-edge pooling, then small-brush detail "
+        "painted wet-on-dry; paper grain and granulation. Outlines optional.",
         width_mult=1.2,
         length_mult=3.0,
         alpha=0.45,
@@ -136,13 +156,19 @@ STYLES: dict[str, StyleSpec] = {
         bristle=0.0,
         layer_scales=(2.0, 1.0, 0.5),
         layer_passes=(2, 1, 1),
-        fine_scale=0.35,
-        fine_detail_min=0.6,
+        fine_scale=0.25,
+        fine_detail_min=0.3,
         ground="paper",
         smooth_reference=True,
         relief=0.0,
         edge_thin=0.6,
         ground_wash=0.5,
+        min_len_widths=1.2,
+        color_gradient=0.0,
+        wet_edge=0.35,
+        detail_softness=0.08,
+        detail_alpha=0.6,
+        vibrance=0.0,
     ),
 }
 
@@ -197,15 +223,18 @@ class Stroke:
     alpha: float = 1.0
     bristle: float = 0.0
     softness: float = 0.0
+    color2: Optional[tuple[int, int, int]] = None  # colour at the last point (linear blend along the stroke)
+    wet: float = 0.0  # extra opacity where the soft mask fades out (watercolor dried edge)
 
     @staticmethod
     def line(cx: float, cy: float, angle: float, ext_fwd: float, ext_back: float, width: int,
              color: tuple[int, int, int], alpha: float = 1.0, bristle: float = 0.0,
-             softness: float = 0.0) -> "Stroke":
+             softness: float = 0.0, color2: Optional[tuple[int, int, int]] = None,
+             wet: float = 0.0) -> "Stroke":
         dx, dy = math.cos(angle), math.sin(angle)
         pts = np.array([[cx - dx * ext_back, cy - dy * ext_back], [cx + dx * ext_fwd, cy + dy * ext_fwd]],
                        dtype=np.float32)
-        return Stroke(pts, int(width), color, alpha, bristle, softness)
+        return Stroke(pts, int(width), color, alpha, bristle, softness, color2, wet)
 
     def ipoints(self) -> np.ndarray:
         return np.rint(self.points).astype(np.int32)
@@ -355,6 +384,7 @@ def _trace(
     seeds: np.ndarray, d0: np.ndarray, step: np.ndarray, max_steps: np.ndarray, ref: np.ndarray,
     canvas: Optional[np.ndarray], colors: np.ndarray, orientation: np.ndarray, magnitude: np.ndarray,
     edge_mask: Optional[np.ndarray], color_tol: float, curvature: float, flat_thr: float = 0.03,
+    min_steps: Optional[np.ndarray] = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Vectorised one-directional stroke tracing for N seeds.
 
@@ -364,7 +394,7 @@ def _trace(
     h, w = ref.shape[:2]
     s_max = int(max_steps.max()) if n else 0
     pts = np.empty((n, s_max + 1, 2), np.float32)
-    pts[:, 0] = seeds
+    pts[:] = seeds[:, None, :]  # unused slots hold the seed (never uninitialised memory)
     npts = np.ones(n, np.int32)
     if n == 0 or s_max == 0:
         return pts, npts
@@ -394,10 +424,13 @@ def _trace(
             on_edge = np.zeros(idx.size, bool)
         r = ref_f[yc, xc]
         dcol = np.sqrt(((r - colors[idx]) ** 2).sum(axis=1))
-        stop |= dcol > color_tol
+        # Colour/canvas rules only after a minimum length, so strokes stay
+        # strokes (not dabs); edge and border rules always apply.
+        late = (k > min_steps[idx]) if min_steps is not None else np.ones(idx.size, bool)
+        stop |= late & (dcol > color_tol)
         if can_f is not None and k > 1:
             dcan = np.sqrt(((r - can_f[yc, xc]) ** 2).sum(axis=1))
-            stop |= dcan < dcol
+            stop |= late & (dcan < dcol)
         go = ~stop
         gi = idx[go]
         pts[gi, k] = nxt[go]
@@ -488,8 +521,11 @@ def paint(
         orientation = np.where(flat, flat_field, orientation).astype(np.float32)
     prox = edge_proximity(edges, radius=max(2, int(round(bw / 2))))
     edge_mask = None
+    edge_dist = None
     if ea > 0:
         edge_mask = cv2.dilate((edges > 0).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+        if edges.any():
+            edge_dist = cv2.distanceTransform(np.where(edges > 0, 0, 255).astype(np.uint8), cv2.DIST_L2, 3)
 
     ref_src = target
     if spec.smooth_reference:
@@ -511,8 +547,25 @@ def paint(
     budget_warned = False
 
     for li, (lw, passes) in enumerate(plan):
-        ref = cv2.GaussianBlur(ref_src, (0, 0), max(0.5, 0.5 * lw)).astype(np.float32)
+        fine_layer = lw < bw * 0.9
+        # Watercolor: washes come from the smoothed photo, the small-brush
+        # detail layers (painted "wet-on-dry") from the photo itself.
+        layer_src = target if (spec.smooth_reference and fine_layer) else ref_src
+        ref = cv2.GaussianBlur(layer_src, (0, 0), max(0.5, 0.5 * lw)).astype(np.float32)
         g = max(2, int(round(lw * 0.9 / math.sqrt(params.density))))
+        detail_map = None
+        if fine_layer:
+            # Texture energy at this brush's scale (gradient magnitude of the
+            # layer reference, averaged over ~one brush width, normalised by its
+            # 99th percentile). Combined with edge proximity it decides where
+            # fine strokes may go: fur, hair and foliage qualify; pixel noise is
+            # largely removed by the scale-dependent blur.
+            gray = cv2.cvtColor(np.clip(ref, 0, 255).astype(np.uint8), cv2.COLOR_RGB2GRAY).astype(np.float32)
+            gm = cv2.magnitude(cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3))
+            gm = cv2.GaussianBlur(gm, (0, 0), max(1.0, lw))
+            p99 = float(np.percentile(gm, 99))
+            energy = np.clip(gm / p99, 0.0, 1.0) if p99 > 1e-6 else np.zeros_like(gm)
+            detail_map = np.maximum(prox, energy * energy)
         layer_count, layer_cells, lengths = 0, 0, []
         for pi in range(passes):
             if progress:
@@ -527,11 +580,16 @@ def paint(
             else:
                 cell_prox = _cell_max(prox, g, mean.shape)
                 t_cell = threshold * (1.0 - 0.5 * ea * cell_prox)
-                if lw < bw * 0.9:
-                    # Layers finer than the base brush are for *structure*: away
-                    # from edges they need a much larger error, so photo noise and
-                    # fine texture (grass, gravel) do not attract tiny strokes.
-                    t_cell = t_cell * (1.0 + 2.0 * (1.0 - cell_prox))
+                if fine_layer:
+                    # Layers finer than the base brush are for *detail*: away from
+                    # edges and textured structure they need a much larger error,
+                    # so flat areas and noise do not attract tiny strokes.
+                    cell_det = _cell_max(detail_map, g, mean.shape)
+                    t_cell = t_cell * (1.0 + 2.0 * (1.0 - cell_det))
+                    if spec.smooth_reference:
+                        # Watercolor keeps small-brush work for clear structure
+                        # (eyes, edges), not every fur/grass fleck.
+                        t_cell = t_cell * 1.35
                 sel = mean > t_cell
             ys_c, xs_c = np.nonzero(sel)
             layer_cells += int(sel.sum())
@@ -570,17 +628,53 @@ def paint(
             max_len = spec.length_mult * lw * (1.0 - 0.5 * m) * (1.0 + 0.4 * rnd * rng.uniform(-1, 1, n))
             step = np.maximum(1.0, 0.5 * widths).astype(np.float32)
             half_steps = np.maximum(1, np.floor(max_len / 2.0 / step)).astype(np.int32)
+            min_steps = np.minimum(half_steps, np.ceil(spec.min_len_widths * widths / 2.0 / step)).astype(np.int32)
 
             a0 = orientation[yi, xi] + rng.normal(0, 0.05 + 0.35 * rnd, n).astype(np.float32)
             d0 = np.stack([np.cos(a0), np.sin(a0)], axis=1).astype(np.float32)
             cmp_canvas = None if first else canvas
             fwd, nf = _trace(seeds, d0, step, half_steps, ref, cmp_canvas, colors, orientation, magnitude,
-                             edge_mask, color_tol, spec.curvature)
+                             edge_mask, color_tol, spec.curvature, min_steps=min_steps)
             back, nb = _trace(seeds, -d0, step, half_steps, ref, cmp_canvas, colors, orientation, magnitude,
-                              edge_mask, color_tol, spec.curvature)
+                              edge_mask, color_tol, spec.curvature, min_steps=min_steps)
+
+            if edge_dist is not None:
+                # Keep wide strokes from overhanging boundaries: a stroke whose
+                # centre is off-edge may be at most 2*d+1 px wide, where d is the
+                # smallest distance from any of its points to a Canny edge.
+                def min_dist(P, cnt):
+                    xs = np.clip(np.rint(P[:, :, 0]).astype(np.int32), 0, w - 1)
+                    ys = np.clip(np.rint(P[:, :, 1]).astype(np.int32), 0, h - 1)
+                    dd = edge_dist[ys, xs]
+                    valid = np.arange(P.shape[1])[None, :] < cnt[:, None]
+                    return np.where(valid, dd, np.inf).min(axis=1)
+                md = np.minimum(min_dist(fwd, nf), min_dist(back, nb))
+                off_edge = edge_dist[yi, xi] >= 1.5
+                cap = np.maximum(2.0 * md + 1.0, 0.35 * widths)
+                limited = widths - ea * (widths - np.minimum(widths, cap))
+                widths = np.where(off_edge, np.maximum(1, np.rint(limited)), widths)
+
+            colors2 = None
+            if spec.color_gradient > 0 and not fine_layer:  # too short to show a gradient on fine strokes
+                # "Loaded brush": each end leans toward the photo colour under it.
+                ref_seed = ref[yi, xi]
+
+                def end_ref(P, cnt):
+                    last = P[np.arange(n), cnt - 1]
+                    ex = np.clip(np.rint(last[:, 0]).astype(np.int32), 0, w - 1)
+                    ey = np.clip(np.rint(last[:, 1]).astype(np.int32), 0, h - 1)
+                    return ref[ey, ex]
+
+                cg = spec.color_gradient * (0.5 + 0.5 * params.texture)
+                colors2 = np.clip(colors + cg * (end_ref(fwd, nf) - ref_seed), 0, 255)
+                colors = np.clip(colors + cg * (end_ref(back, nb) - ref_seed), 0, 255)
 
             colors_i = np.rint(colors).astype(np.int32)
-            alphas = np.clip(spec.alpha * (1.0 + 0.15 * rnd * rng.uniform(-1, 1, n)), 0.05, 1.0)
+            colors2_i = None if colors2 is None else np.rint(colors2).astype(np.int32)
+            base_alpha = spec.detail_alpha if (fine_layer and spec.alpha < 1.0) else spec.alpha
+            softness = spec.detail_softness if (fine_layer and spec.softness > 0) else spec.softness
+            wet = 0.0 if fine_layer else spec.wet_edge * (0.4 + 0.6 * params.texture)
+            alphas = np.clip(base_alpha * (1.0 + 0.15 * rnd * rng.uniform(-1, 1, n)), 0.05, 1.0)
             bristle = spec.bristle * params.texture
             new: list[Stroke] = []
             for i in rng.permutation(n):
@@ -594,7 +688,9 @@ def paint(
                     color=(int(colors_i[i, 0]), int(colors_i[i, 1]), int(colors_i[i, 2])),
                     alpha=float(alphas[i]) if spec.alpha < 1.0 else 1.0,
                     bristle=bristle if widths[i] >= 3 else 0.0,
-                    softness=spec.softness,
+                    softness=softness,
+                    color2=None if colors2_i is None else (int(colors2_i[i, 0]), int(colors2_i[i, 1]), int(colors2_i[i, 2])),
+                    wet=wet,
                 ))
             for s in new:
                 render_stroke(canvas, s, cache=cache)
@@ -615,7 +711,9 @@ def stroke_mask(s: Stroke, ip: Optional[np.ndarray] = None,
     """Coverage x opacity of a stroke as a uint8 tile covering ``s.bbox()``.
 
     An anti-aliased thick polyline is rasterised into the tile; soft strokes
-    are Gaussian-blurred (sigma = softness * width). The tile covers the whole
+    are Gaussian-blurred (sigma = softness * width). ``wet`` adds opacity where
+    the soft mask fades out (peaking at half coverage), imitating pigment that
+    collects at the edge of a drying wash. The tile covers the whole
     footprint, so the mask never depends on where the stroke is composited.
     """
     ip = s.ipoints() if ip is None else ip
@@ -623,12 +721,30 @@ def stroke_mask(s: Stroke, ip: Optional[np.ndarray] = None,
     mask = np.zeros((by1 - by0, bx1 - bx0), np.uint8)
     local = (ip - np.array([bx0, by0], np.int32)).reshape(-1, 1, 2)
     cv2.polylines(mask, [local], False, 255, int(s.width), cv2.LINE_AA)
-    if s.softness <= 0 and s.alpha >= 1.0:
+    if s.softness <= 0 and s.alpha >= 1.0 and s.wet <= 0:
         return mask
-    m = mask.astype(np.float32)
+    m = mask.astype(np.float32) * (1.0 / 255.0)
     if s.softness > 0:
         m = cv2.GaussianBlur(m, (0, 0), max(0.3, s.softness * s.width))
-    return np.clip(np.rint(m * float(s.alpha)), 0, 255).astype(np.uint8)
+    if s.wet > 0:
+        m = np.clip(m * (1.0 + float(s.wet) * 4.0 * m * (1.0 - m)), 0.0, 1.0)
+    return np.clip(np.rint(m * (255.0 * float(s.alpha))), 0, 255).astype(np.uint8)
+
+
+def stroke_tmap(s: Stroke, ip: np.ndarray, bb: tuple[int, int, int, int]) -> Optional[np.ndarray]:
+    """Position along the stroke chord (0 at the first point, 1 at the last) for
+    every tile pixel, used to blend ``color`` -> ``color2``. None if flat."""
+    if s.color2 is None:
+        return None
+    bx0, by0, bx1, by1 = bb
+    p0 = ip[0].astype(np.float32) - np.array([bx0, by0], np.float32)
+    d = (ip[-1] - ip[0]).astype(np.float32)
+    dd = float(d @ d)
+    if dd < 1.0:
+        return None
+    xs = (np.arange(bx1 - bx0, dtype=np.float32) - p0[0]) * (d[0] / dd)
+    ys = (np.arange(by1 - by0, dtype=np.float32) - p0[1]) * (d[1] / dd)
+    return np.clip(ys[:, None] + xs[None, :], 0.0, 1.0)
 
 
 class MaskCache:
@@ -636,17 +752,17 @@ class MaskCache:
     ``id`` can never return a stale mask)."""
 
     def __init__(self) -> None:
-        self._d: dict[int, tuple[Stroke, np.ndarray, tuple[int, int, int, int]]] = {}
+        self._d: dict[int, tuple] = {}
 
-    def get(self, s: Stroke) -> tuple[np.ndarray, tuple[int, int, int, int]]:
+    def get(self, s: Stroke) -> tuple[np.ndarray, tuple[int, int, int, int], Optional[np.ndarray]]:
         e = self._d.get(id(s))
         if e is not None and e[0] is s:
-            return e[1], e[2]
+            return e[1], e[2], e[3]
         ip = s.ipoints()
         bb = s.bbox(ip)
-        m = stroke_mask(s, ip, bb)
-        self._d[id(s)] = (s, m, bb)
-        return m, bb
+        m, t = stroke_mask(s, ip, bb), stroke_tmap(s, ip, bb)
+        self._d[id(s)] = (s, m, bb, t)
+        return m, bb, t
 
     def discard(self, s: Stroke) -> None:
         e = self._d.get(id(s))
@@ -657,8 +773,8 @@ class MaskCache:
         return len(self._d)
 
 
-def _composite(canvas: np.ndarray, color: tuple[int, int, int], mask: np.ndarray,
-               bb: tuple[int, int, int, int], ox: int, oy: int) -> None:
+def _composite(canvas: np.ndarray, s: Stroke, mask: np.ndarray, bb: tuple[int, int, int, int],
+               tmap: Optional[np.ndarray], ox: int, oy: int) -> None:
     bx0, by0, bx1, by1 = bb
     ch, cw = canvas.shape[:2]
     x0, y0 = max(bx0 - ox, 0), max(by0 - oy, 0)
@@ -666,28 +782,36 @@ def _composite(canvas: np.ndarray, color: tuple[int, int, int], mask: np.ndarray
     if x0 >= x1 or y0 >= y1:
         return
     tx0, ty0 = x0 + ox - bx0, y0 + oy - by0
-    m = mask[ty0:ty0 + (y1 - y0), tx0:tx0 + (x1 - x0)]
-    a = m.astype(np.float32)[:, :, None] * np.float32(1.0 / 255.0)
-    under = canvas[y0:y1, x0:x1].astype(np.float32)
-    out = under + (np.array(color, np.float32) - under) * a
-    canvas[y0:y1, x0:x1] = np.rint(out).astype(np.uint8)
+    sl = (slice(ty0, ty0 + (y1 - y0)), slice(tx0, tx0 + (x1 - x0)))
+    wgt = mask[sl].astype(np.float32) * np.float32(1.0 / 255.0)
+    under = np.ascontiguousarray(canvas[y0:y1, x0:x1])
+    if tmap is not None:
+        c0 = np.array(s.color, np.float32)
+        col = c0 + (np.array(s.color2, np.float32) - c0) * tmap[sl][:, :, None]
+        col = np.clip(np.rint(col), 0, 255).astype(np.uint8)
+    else:
+        col = np.empty_like(under)
+        col[:] = s.color
+    # dst = colour * w + under * (1 - w), rounded (OpenCV, ~1.6x faster than NumPy here)
+    canvas[y0:y1, x0:x1] = cv2.blendLinear(col, under, wgt, 1.0 - wgt)
 
 
 def render_stroke(canvas: np.ndarray, s: Stroke, ox: int = 0, oy: int = 0,
                   cache: Optional[MaskCache] = None) -> None:
     """Composite one stroke in place. ``canvas`` covers global pixels from (ox, oy).
 
-    out = under + (colour - under) * mask/255, evaluated identically whether
-    the stroke is drawn on the full canvas or on a patch, which makes exact
-    local re-rendering possible during optimisation.
+    out = under + (colour - under) * mask/255 (colour optionally blended along
+    the stroke), evaluated identically whether the stroke is drawn on the full
+    canvas or on a patch, which makes exact local re-rendering possible during
+    optimisation.
     """
     if cache is not None:
-        m, bb = cache.get(s)
+        m, bb, t = cache.get(s)
     else:
         ip = s.ipoints()
         bb = s.bbox(ip)
-        m = stroke_mask(s, ip, bb)
-    _composite(canvas, s.color, m, bb, ox, oy)
+        m, t = stroke_mask(s, ip, bb), stroke_tmap(s, ip, bb)
+    _composite(canvas, s, m, bb, t, ox, oy)
 
 
 def render_strokes(base: np.ndarray, strokes: Sequence[Stroke], cache: Optional[MaskCache] = None) -> np.ndarray:
@@ -759,6 +883,17 @@ def long_edge_mask(edges: np.ndarray, min_length: int) -> np.ndarray:
     return keep[lab]
 
 
+def _vibrance(img: np.ndarray, amount: float) -> np.ndarray:
+    """Raise saturation of muted colours more than vivid ones (s' = s + amount*s*(1-s)),
+    so colours get richer without clipping into oversaturation."""
+    u8 = np.clip(np.rint(img), 0, 255).astype(np.uint8)
+    hsv = cv2.cvtColor(u8, cv2.COLOR_RGB2HSV).astype(np.float32)
+    sat = hsv[:, :, 1] / 255.0
+    hsv[:, :, 1] = np.clip(sat + amount * sat * (1.0 - sat), 0.0, 1.0) * 255.0
+    out = cv2.cvtColor(np.clip(np.rint(hsv), 0, 255).astype(np.uint8), cv2.COLOR_HSV2RGB).astype(np.float32)
+    return out
+
+
 def finish_painting(
     canvas: np.ndarray,
     params: PaintingParams,
@@ -782,22 +917,28 @@ def finish_painting(
             hm = cv2.GaussianBlur(render_height_map(strokes, (h, w), seed), (0, 0), 0.8)
             gx = cv2.Sobel(hm, cv2.CV_32F, 1, 0, ksize=3)
             gy = cv2.Sobel(hm, cv2.CV_32F, 0, 1, ksize=3)
-            shade = np.clip(-(gx + gy) * 22.0 * spec.relief * tex, -45, 45)  # light from top-left
+            shade = np.clip(-(gx + gy) * 18.0 * spec.relief * tex, -32, 32)  # light from top-left
             img += shade[:, :, None]
-        img += (_noise((h, w), seed, 0.7) * 3.5 * tex)[:, :, None]  # canvas grain
+        img += (_noise((h, w), seed, 0.7) * 3.0 * tex)[:, :, None]  # canvas grain
+        if spec.vibrance > 0:
+            img = _vibrance(img, spec.vibrance)
     elif spec.key == "watercolor":
         paper = np.array(PAPER_RGB, np.float32)
-        pigment = paper - img  # how much colour was deposited
-        # Restrained pigment variation: mostly low-frequency "flow" density
-        # changes, a little fine granulation, and a faint paper tooth.
+        pigment = np.maximum(paper - img, 0.0)  # how much colour was deposited
+        # One paper height field drives both effects so they agree: pigment
+        # settles in the paper's valleys (granulation), and the tooth catches
+        # light on its ridges. Plus a little low-frequency flow variation.
+        paper_h = 0.65 * _noise((h, w), seed + 3, 1.1) + 0.35 * _noise((h, w), seed + 4, 3.5)
+        paper_h /= max(float(paper_h.std()), 1e-6)
         flow = _noise((h, w), seed, max(4.0, max(h, w) / 120.0))
-        gran = _noise((h, w), seed + 1, 1.0)
-        dens = 1.0 + tex * (0.06 * flow + 0.04 * gran)
-        img = paper - pigment * np.clip(dens, 0.75, 1.25)[:, :, None]
-        img *= np.clip(1.0 + 0.012 * tex * _noise((h, w), seed + 2, 0.8), 0.95, 1.05)[:, :, None]
+        dens = 1.0 + tex * (0.04 * flow + 0.06 * np.clip(-paper_h, 0.0, 2.5))
+        img = paper - pigment * np.clip(dens, 0.8, 1.3)[:, :, None]
+        img *= np.clip(1.0 + 0.012 * tex * paper_h, 0.96, 1.04)[:, :, None]
         if params.outlines and edges is not None:
+            # Delicate, colour-matched lines (a darker shade of the paint under
+            # them) along long Canny edge chains only; short or noisy edges and
+            # K-means borders are never outlined.
             keep = long_edge_mask(edges, max(20, int(0.035 * max(h, w))))
-            line = cv2.GaussianBlur(keep.astype(np.float32), (0, 0), 0.7)
-            line = np.clip(line * 2.0, 0.0, 1.0)
-            img *= (1.0 - 0.38 * line)[:, :, None]
+            line = np.clip(cv2.GaussianBlur(keep.astype(np.float32), (0, 0), 0.6) * 1.6, 0.0, 1.0)
+            img *= (1.0 - 0.28 * line)[:, :, None]
     return np.ascontiguousarray(np.clip(np.rint(img), 0, 255).astype(np.uint8))

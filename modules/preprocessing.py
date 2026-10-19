@@ -111,7 +111,7 @@ def load_image(source: ImageSource) -> np.ndarray:
             "The file is not a readable JPG/PNG image (it may be corrupt or another format renamed)."
         ) from exc
     except (OSError, SyntaxError, ValueError) as exc:
-        raise ImageLoadError(f"Could not decode the image: {exc}") from exc
+        raise ImageLoadError(f"The image file looks damaged or incomplete and could not be read ({exc}).") from exc
     validate_image(arr)
     return arr
 
