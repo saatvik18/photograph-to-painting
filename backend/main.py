@@ -259,6 +259,20 @@ def _run_job(job: Job) -> None:
             "layers": res.layers,
             "warnings": res.warnings,
             "base_brush_width": res.base_width,
+            # What actually ran for this painting (derived from the run, not from labels).
+            "algorithms": {
+                "canny_edge_detection": True,
+                "kmeans_clustering": {"ran": True, "k": int(len(prep.quant.palette)),
+                                      "used_for_stroke_colours": bool(req.use_palette)},
+                "bilateral_filtering": bool(prep.bilateral_applied),
+                "multiscale_brush_strokes": {"layers": len(res.layers),
+                                             "brush_widths_px": [round(l["width"], 1) for l in res.layers]},
+                "watercolor_wash_simulation": req.style == "watercolor",
+                "oil_paint_texture": req.style == "oil" and req.texture > 0,
+                "greedy_optimization": {"ran": bool(o is not None and o.iterations > 0),
+                                        "iterations": 0 if o is None else int(o.iterations),
+                                        "accepted": 0 if o is None else int(o.accepted)},
+            },
         }
         job.png, job.target_png = png, target_png
         job.stage, job.progress, job.status = "Done", 1.0, "done"
@@ -350,6 +364,7 @@ async def preview(req: PreviewRequest) -> dict:
         "width": int(prep.target.shape[1]),
         "height": int(prep.target.shape[0]),
         "canny": list(prep.canny),
+        "bilateral_applied": bool(prep.bilateral_applied),
         "edge_fraction": float((prep.edges > 0).mean()),
         "palette": [[int(c) for c in rgb] for rgb in q.palette],
         "preprocessed": await run_in_threadpool(_data_url, prep.target),

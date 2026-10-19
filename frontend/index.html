@@ -43,27 +43,27 @@
         <section class="group">
           <h2>Painting style</h2>
           <div class="style-cards" role="radiogroup" aria-label="Painting style">
-            <label class="style-card"><input type="radio" name="style" value="impressionist" checked><span class="sc-title">Impressionist</span><span class="sc-desc">Visible directional strokes, lively broken colour</span></label>
-            <label class="style-card"><input type="radio" name="style" value="oil"><span class="sc-title">Oil Painting</span><span class="sc-desc">Layered opaque strokes with paint texture</span></label>
-            <label class="style-card"><input type="radio" name="style" value="watercolor"><span class="sc-title">Watercolor</span><span class="sc-desc">Soft translucent washes on paper</span></label>
+            <label class="style-card"><input type="radio" name="style" value="impressionist" checked><span class="sc-title">Impressionist</span><span class="sc-desc">Visible directional strokes, lively broken colour</span><span class="sc-algo"><span class="algo">[Multi-scale Brush Stroke Rendering]</span><span class="info" tabindex="0" role="img" aria-label="Paints coarse-to-fine: big strokes first, then smaller strokes only where detail is still missing." data-tip="Paints coarse-to-fine: big strokes first, then smaller strokes only where detail is still missing.">i</span></span></label>
+            <label class="style-card"><input type="radio" name="style" value="oil"><span class="sc-title">Oil Painting</span><span class="sc-desc">Layered opaque strokes with paint texture</span><span class="sc-algo"><span class="algo">[Multi-scale Brush Stroke Rendering + Oil-Paint Texture Simulation]</span><span class="info" tabindex="0" role="img" aria-label="Coarse-to-fine strokes, then raised impasto relief and brush-hair grooves computed from a stroke height map." data-tip="Coarse-to-fine strokes, then raised impasto relief and brush-hair grooves computed from a stroke height map.">i</span></span></label>
+            <label class="style-card"><input type="radio" name="style" value="watercolor"><span class="sc-title">Watercolor</span><span class="sc-desc">Soft translucent washes on paper</span><span class="sc-algo"><span class="algo">[Watercolor Wash Simulation]</span><span class="info" tabindex="0" role="img" aria-label="Soft translucent strokes glazed over paper, with dried-edge pooling, granulation and paper grain." data-tip="Soft translucent strokes glazed over paper, with dried-edge pooling, granulation and paper grain.">i</span></span></label>
           </div>
         </section>
 
         <section class="group">
           <h2>Main settings</h2>
-          <div class="field"><label for="detail">Detail</label><output for="detail"></output>
+          <div class="field"><label for="detail">Detail <span class="algo">[Fine-detail Preservation]</span><span class="info" tabindex="0" role="img" aria-label="Adds a finer brush layer and lowers the error needed before small strokes are placed on structure." data-tip="Adds a finer brush layer and lowers the error needed before small strokes are placed on structure.">i</span></label><output for="detail"></output>
             <input type="range" id="detail" name="detail" min="0" max="1" step="0.05">
             <p class="hint">How much small detail is kept. Higher keeps eyes, hair, branches and lettering sharper but adds strokes and time.<span class="range-info" data-for="detail"></span></p></div>
-          <div class="field"><label for="density">Brush amount</label><output for="density"></output>
+          <div class="field"><label for="density">Brush amount <span class="algo">[Stroke Density]</span><span class="info" tabindex="0" role="img" aria-label="Spacing of the grid of cells where strokes may start; higher means more cells and more strokes." data-tip="Spacing of the grid of cells where strokes may start; higher means more cells and more strokes.">i</span></label><output for="density"></output>
             <input type="range" id="density" name="density" min="0.5" max="2" step="0.05">
             <p class="hint">How many brush strokes are laid down. Higher covers the canvas more densely; lower lets the background show between strokes.<span class="range-info" data-for="density"></span></p></div>
-          <div class="field"><label for="stroke_scale">Brush size</label><output for="stroke_scale"></output>
+          <div class="field"><label for="stroke_scale">Brush size <span class="algo">[Stroke Scale]</span><span class="info" tabindex="0" role="img" aria-label="Multiplies every layer's brush width (the base width is about 1/110 of the image's longest side)." data-tip="Multiplies every layer's brush width (the base width is about 1/110 of the image's longest side).">i</span></label><output for="stroke_scale"></output>
             <input type="range" id="stroke_scale" name="stroke_scale" min="0.5" max="2.5" step="0.05">
             <p class="hint">Overall size of the brush. Larger gives a bolder, looser painting; smaller gives a tighter, more detailed one.<span class="range-info" data-for="stroke_scale"></span></p></div>
-          <div class="field"><label for="texture">Paint texture</label><output for="texture"></output>
+          <div class="field"><label for="texture">Paint texture <span class="algo">[Paint Texture Simulation]</span><span class="info" tabindex="0" role="img" aria-label="Strength of the style's surface effects: impasto relief and grooves (oil), paper grain and granulation (watercolor)." data-tip="Strength of the style's surface effects: impasto relief and grooves (oil), paper grain and granulation (watercolor).">i</span></label><output for="texture"></output>
             <input type="range" id="texture" name="texture" min="0" max="1" step="0.05">
             <p class="hint" id="texture-hint"></p></div>
-          <div class="field"><label for="edge_awareness">Keep edges sharp</label><output for="edge_awareness"></output>
+          <div class="field"><label for="edge_awareness">Keep edges sharp <span class="algo">[Edge-guided Stroke Placement]</span><span class="info" tabindex="0" role="img" aria-label="Uses the Canny edges to stop strokes at boundaries, thin them near edges and place more strokes along edges." data-tip="Uses the Canny edges to stop strokes at boundaries, thin them near edges and place more strokes along edges.">i</span></label><output for="edge_awareness"></output>
             <input type="range" id="edge_awareness" name="edge_awareness" min="0" max="1" step="0.05">
             <p class="hint">How strictly strokes stop at object outlines. Higher keeps shapes crisp; lower lets paint flow across edges for a looser look.<span class="range-info" data-for="edge_awareness"></span></p></div>
           <label class="toggle" id="outlines-row"><input type="checkbox" id="outlines" name="outlines"><span>Delicate outlines <small>(watercolor only — thin lines along major edges)</small></span></label>
@@ -71,14 +71,14 @@
 
         <details class="group advanced" id="advanced">
           <summary>Advanced settings</summary>
-          <div class="field"><label for="edge_sensitivity">Edge detail</label><output for="edge_sensitivity"></output>
+          <div class="field"><label for="edge_sensitivity">Edge detail <span class="algo">[Canny thresholds]</span><span class="info" tabindex="0" role="img" aria-label="Sets the two Canny Edge Detection thresholds: higher detail = lower thresholds = more edges." data-tip="Sets the two Canny Edge Detection thresholds: higher detail = lower thresholds = more edges.">i</span></label><output for="edge_sensitivity"></output>
             <input type="range" id="edge_sensitivity" name="edge_sensitivity" min="0" max="1" step="0.05">
             <p class="hint">How many outlines are detected (see the Edges preview). Higher also finds faint edges that strokes will then respect.<span class="range-info" data-for="edge_sensitivity"></span></p></div>
           <label class="toggle"><input type="checkbox" id="use_palette" name="use_palette"><span>Use a limited colour palette</span></label>
-          <div class="field"><label for="n_clusters">Colour variety</label><output for="n_clusters"></output>
+          <div class="field"><label for="n_clusters">Colour variety <span class="algo">[K-means: K]</span><span class="info" tabindex="0" role="img" aria-label="The number of colour groups K for K-means Clustering." data-tip="The number of colour groups K for K-means Clustering.">i</span></label><output for="n_clusters"></output>
             <input type="range" id="n_clusters" name="n_clusters" min="2" max="24" step="1">
             <p class="hint">Number of paint colours in the limited palette (shown in the Colours preview). Only changes the painting when the limited palette is on.<span class="range-info" data-for="n_clusters"></span></p></div>
-          <div class="field"><label for="opt_iterations">Quality refinement</label><output for="opt_iterations"></output>
+          <div class="field"><label for="opt_iterations">Quality refinement <span class="algo">[Greedy Optimization · Iteration Budget]</span><span class="info" tabindex="0" role="img" aria-label="Number of greedy passes; each tries a few edits to one stroke and keeps the best only if the error drops." data-tip="Number of greedy passes; each tries a few edits to one stroke and keeps the best only if the error drops.">i</span></label><output for="opt_iterations"></output>
             <input type="range" id="opt_iterations" name="opt_iterations" min="0" max="600" step="10">
             <p class="hint">Extra fine-tuning passes that nudge single strokes closer to the photo. The effect is subtle and mostly invisible; it mainly adds time. 0 turns it off.<span class="range-info" data-for="opt_iterations"></span></p></div>
           <div class="field"><label for="max_side">Image quality</label><output for="max_side"></output>
@@ -87,7 +87,7 @@
           <div class="field"><label for="randomness">Stroke variation</label><output for="randomness"></output>
             <input type="range" id="randomness" name="randomness" min="0" max="1" step="0.05">
             <p class="hint">How much stroke position, direction, length and colour vary. 0 is very regular; higher is more lively and hand-made.<span class="range-info" data-for="randomness"></span></p></div>
-          <label class="toggle"><input type="checkbox" id="bilateral" name="bilateral"><span>Reduce image noise <small>(smooths grain before painting, keeps edges)</small></span></label>
+          <label class="toggle"><input type="checkbox" id="bilateral" name="bilateral"><span>Reduce image noise <span class="algo">[Bilateral Filtering]</span><span class="info" tabindex="0" role="img" aria-label="Edge-preserving smoothing applied to the photo before painting (OpenCV bilateral filter)." data-tip="Edge-preserving smoothing applied to the photo before painting (OpenCV bilateral filter).">i</span></span></label>
           <div class="seed-row">
             <label class="toggle"><input type="checkbox" id="fixed_seed" checked><span>Repeatable result</span></label>
             <input type="number" id="seed" name="seed" min="0" max="2147483647" step="1" aria-label="Seed number">
@@ -124,12 +124,23 @@
         <div class="panel-head"><h2>What the painter sees</h2><span id="preview-status" class="muted" aria-live="polite"></span></div>
         <div class="preview-grid">
           <figure><div class="thumb"><img id="pv-original" alt="Original photograph"></div><figcaption>Original</figcaption></figure>
-          <figure><div class="thumb"><img id="pv-pre" alt="Prepared photograph"></div><figcaption id="cap-pre">Prepared photo</figcaption></figure>
-          <figure><div class="thumb"><img id="pv-edges" alt="Detected edges"></div><figcaption id="cap-edges">Edges</figcaption></figure>
-          <figure><div class="thumb"><img id="pv-seg" alt="Colour groups"></div><figcaption id="cap-seg">Colours</figcaption>
+          <figure><div class="thumb"><img id="pv-pre" alt="Prepared photograph"></div><figcaption><span id="cap-pre">Prepared photo</span> <span class="algo" id="algo-pre">[Preprocessing]</span><span class="info" tabindex="0" role="img" aria-label="Resized to the working size; Bilateral Filtering is listed only when it was applied." data-tip="Resized to the working size; Bilateral Filtering is listed only when it was applied.">i</span></figcaption></figure>
+          <figure><div class="thumb"><img id="pv-edges" alt="Detected edges"></div><figcaption><span id="cap-edges">Edges</span> <span class="algo">[Canny Edge Detection]</span><span class="info" tabindex="0" role="img" aria-label="Gaussian blur, gradient, non-maximum suppression and hysteresis thresholds find thin, connected outlines." data-tip="Gaussian blur, gradient, non-maximum suppression and hysteresis thresholds find thin, connected outlines.">i</span></figcaption></figure>
+          <figure><div class="thumb"><img id="pv-seg" alt="Colour groups"></div><figcaption><span id="cap-seg">Colours</span> <span class="algo">[K-means Clustering]</span><span class="info" tabindex="0" role="img" aria-label="Groups pixel colours into K clusters; every pixel shows its cluster's average colour." data-tip="Groups pixel colours into K clusters; every pixel shows its cluster's average colour.">i</span></figcaption>
             <div id="palette" class="palette" aria-label="Palette"></div></figure>
         </div>
         <div id="preview-error" class="alert error" role="alert" hidden></div>
+        <details class="algos" id="algos">
+          <summary>Algorithms used <span class="muted">— what runs, and where you can see it</span></summary>
+          <div class="algos-table-wrap">
+            <table class="table algos-table">
+              <thead><tr><th>Algorithm</th><th>What it does</th><th>Where to see it</th><th>Status</th><th>Last painting</th></tr></thead>
+              <tbody id="algos-body"></tbody>
+            </table>
+          </div>
+          <p class="hint"><strong>Active</strong> = runs with your current settings. <strong>Optional</strong> = implemented but switched off or not used by the selected style.
+            <strong>Not implemented</strong> would mean it is only a name — none of these six are. "Last painting" is reported by the backend from the actual run.</p>
+        </details>
       </div>
 
       <div id="result" class="panel result" hidden>
@@ -187,7 +198,7 @@
               <p class="hint">Tick what you agree with. Nothing here is scored automatically; the numbers in grey are the measured values for reference.</p>
             </div>
             <div class="card">
-              <h3>Quality refinement</h3>
+              <h3>Quality refinement <span class="algo">[Greedy Optimization Algorithm]</span><span class="info" tabindex="0" role="img" aria-label="Picks a high-error area, tries small edits to the top stroke there, keeps an edit only if the edge-weighted MSE decreases." data-tip="Picks a high-error area, tries small edits to the top stroke there, keeps an edit only if the edge-weighted MSE decreases.">i</span></h3>
               <p id="opt-text" class="small-text"></p>
               <svg id="opt-chart" class="chart" viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="Refinement objective per pass"></svg>
               <details class="more">

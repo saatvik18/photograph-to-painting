@@ -224,3 +224,40 @@ def test_frontend_has_simplified_controls(client):
         assert label in html, label
     for removed in ["Optimizer effort", "Edge priority", 'id="max_strokes"', 'id="opt_candidates"']:
         assert removed not in html, removed
+
+
+def test_preview_reports_whether_bilateral_filter_ran(client, image_id):
+    on = client.post("/api/preview", json={"image_id": image_id, "max_side": 320, "bilateral": True}).json()
+    off = client.post("/api/preview", json={"image_id": image_id, "max_side": 320, "bilateral": False}).json()
+    assert on["bilateral_applied"] is True and off["bilateral_applied"] is False
+    assert on["preprocessed"] != off["preprocessed"]  # the filter really changed the prepared photo
+
+
+def test_job_reports_algorithms_that_actually_ran(client, image_id):
+    a = _wait(client, client.post("/api/jobs", json={"image_id": image_id, "style": "watercolor", "bilateral": False,
+                                                     "max_side": 320, "opt_iterations": 0}).json()["job_id"])
+    b = _wait(client, client.post("/api/jobs", json={"image_id": image_id, "style": "oil", "use_palette": True,
+                                                     "max_side": 320, "opt_iterations": 10, "opt_candidates": 2}).json()["job_id"])
+    al, bl = a["result"]["algorithms"], b["result"]["algorithms"]
+    assert al["canny_edge_detection"] and al["kmeans_clustering"]["ran"]
+    assert al["watercolor_wash_simulation"] is True and bl["watercolor_wash_simulation"] is False
+    assert al["bilateral_filtering"] is False and bl["bilateral_filtering"] is True
+    assert al["greedy_optimization"]["ran"] is False and al["greedy_optimization"]["iterations"] == 0
+    assert bl["greedy_optimization"]["ran"] is True and bl["greedy_optimization"]["iterations"] == 10
+    assert al["kmeans_clustering"]["used_for_stroke_colours"] is False and bl["kmeans_clustering"]["used_for_stroke_colours"] is True
+    assert bl["oil_paint_texture"] is True and al["oil_paint_texture"] is False
+    assert al["multiscale_brush_strokes"]["layers"] == len(a["result"]["layers"]) >= 3
+
+
+def test_frontend_shows_algorithm_names(client):
+    html = client.get("/").text
+    for label in ["[Canny Edge Detection]", "[K-means Clustering]", "[Multi-scale Brush Stroke Rendering]",
+                  "[Multi-scale Brush Stroke Rendering + Oil-Paint Texture Simulation]", "[Watercolor Wash Simulation]",
+                  "[Fine-detail Preservation]", "[Stroke Density]", "[Stroke Scale]", "[Paint Texture Simulation]",
+                  "[Edge-guided Stroke Placement]", "[Greedy Optimization Algorithm]", "Iteration Budget]",
+                  "[Bilateral Filtering]", "Algorithms used"]:
+        assert label in html, label
+    js = client.get("/app.js").text
+    for name in ["Canny Edge Detection", "K-means Clustering", "Multi-scale Brush Stroke Rendering",
+                 "Watercolor Wash Simulation", "Bilateral Filtering", "Greedy Optimization", "bilateral_applied"]:
+        assert name in js, name

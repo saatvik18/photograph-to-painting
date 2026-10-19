@@ -38,6 +38,7 @@ class Prepared:
     edges: np.ndarray  # Canny, uint8 0/255
     quant: QuantizationResult  # K-means (labels smoothed for display)
     canny: tuple[int, int]
+    bilateral_applied: bool = False  # True only if the bilateral filter actually ran
 
 
 @dataclass
@@ -56,7 +57,7 @@ def prepare(original: np.ndarray, s: PrepareSettings) -> Prepared:
     low, high = sensitivity_to_thresholds(float(s.edge_sensitivity))
     edges = canny_edges(target, low, high)
     quant = kmeans_quantize(target, int(s.n_clusters), seed=int(s.seed), smooth=5)
-    return Prepared(target, edges, quant, (low, high))
+    return Prepared(target, edges, quant, (low, high), bilateral_applied=bool(s.bilateral))
 
 
 def generate(

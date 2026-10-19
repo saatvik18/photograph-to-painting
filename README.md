@@ -96,6 +96,37 @@ The API still accepts all three (`opt_candidates`, `edge_weight`, `max_strokes`)
 - **Night or very dark photos in Watercolor**: Paint texture 0.2–0.3 (see limitations).
 - **Quick experiments**: Fast, then switch to Balanced or High Quality for the final painting.
 
+## Algorithms shown in the dashboard
+
+The dashboard puts each algorithm's technical name in amber brackets next to the matching section or
+control, with an ⓘ tooltip that explains it. A collapsible **Algorithms used** panel below the
+previews lists all six and shows:
+- a status from your current settings: **Active** (runs), **Optional** (implemented but off, or not used by the selected style) or **Not implemented** (none are);
+- **Last painting**: whether it actually ran, as reported by the backend (`result.algorithms` in the job response).
+
+| Algorithm | Where it is implemented | Where you see it in the dashboard | When it runs |
+|---|---|---|---|
+| **Canny Edge Detection** | `modules/edge_detection.py` → `canny_edges` (5×5 Gaussian blur + `cv2.Canny`, L2 gradient) | *Edges* preview; drives *Keep edges sharp* | Always |
+| **K-means Clustering** | `modules/color_segmentation.py` → `kmeans_quantize` (scikit-learn `KMeans`) | *Colours* preview and palette strip; *Colour variety* (K) | Always for the preview; chooses paint colours only when *Use a limited colour palette* is on |
+| **Preprocessing / Bilateral Filtering** | `modules/preprocessing.py` → `preprocess`, `bilateral_filter` (`cv2.bilateralFilter`) | *Prepared photo* preview. "Bilateral Filtering" is shown only when the backend reports it was applied | Resizing always; bilateral only when *Reduce image noise* is on |
+| **Multi-scale Brush Stroke Rendering** | `modules/painting.py` → `layer_plan`, `paint`, `render_stroke` | All three style cards; *Layers & timing* table | Every style |
+| **Oil-Paint Texture Simulation** | `modules/painting.py` → `render_height_map` + relief in `finish_painting` | *Oil Painting* style card; *Paint texture* | Oil Painting when Paint texture > 0 (Impressionist also gets a mild relief) |
+| **Watercolor Wash Simulation** | `modules/painting.py` → watercolor `StyleSpec` (edge-preserving reference, translucent soft strokes, wet edges) + paper/granulation in `finish_painting` | *Watercolor* style card | Watercolor style only |
+| **Greedy Optimization** | `modules/optimization.py` → `optimize_strokes` | *Quality refinement* card [Greedy Optimization Algorithm]; *Quality refinement* control [Greedy Optimization · Iteration Budget] | Only when Quality refinement > 0 |
+
+Labels on the main controls, and what each maps to in the code:
+
+| Control | Label | Code it controls |
+|---|---|---|
+| Detail | [Fine-detail Preservation] | `PaintingParams.detail`: adds a finer brush layer and lowers the error threshold for small strokes |
+| Brush amount | [Stroke Density] | `density`: spacing of the stroke seed grid |
+| Brush size | [Stroke Scale] | `stroke_scale`: multiplies all brush widths |
+| Paint texture | [Paint Texture Simulation] | `texture`: relief and grooves (oil), granulation, paper and wet edges (watercolor) |
+| Keep edges sharp | [Edge-guided Stroke Placement] | `edge_awareness`: Canny edge stops, thinner strokes near edges, more strokes along edges, overhang limit |
+
+The Sobel structure tensor that orients strokes along edges is part of Multi-scale Brush Stroke
+Rendering (`compute_orientation_field`); it has no separate label.
+
 ## Understanding the results
 
 | Number | In plain words | Better = |
@@ -189,7 +220,7 @@ global blur, posterisation or colour filter. Some fidelity numbers barely moved 
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Result on this machine: **98 passed** (about 2 minutes). New in version 3:
+Result on this machine: **101 passed** (about 2 minutes). New in version 3:
 - two-tone strokes blend along their length;
 - wet edges add pigment only at a wash's rim;
 - strokes are elongated on fur-like texture;

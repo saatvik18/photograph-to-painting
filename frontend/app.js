@@ -10,6 +10,85 @@ const PREP_KEYS = ["max_side", "bilateral", "edge_sensitivity", "n_clusters"];
 const ALLOWED_EXT = [".jpg", ".jpeg", ".png"];
 const ALLOWED_TYPES = ["image/jpeg", "image/png"];
 const STYLE_LABELS = { impressionist: "Impressionist", oil: "Oil Painting", watercolor: "Watercolor" };
+// The six algorithms listed in the "Algorithms used" panel. Status is derived
+// from the current settings; "Last painting" comes from the backend's report of
+// what actually ran (result.algorithms), never from these labels.
+const ALGORITHMS = [
+  {
+    name: "Canny Edge Detection",
+    what: "Finds the important outlines (object boundaries) in the photo.",
+    where: "Edges preview; strokes stop at these edges",
+    status: () => ["Active", "always runs"],
+    used: (a) => a.canny_edge_detection,
+  },
+  {
+    name: "K-means Clustering",
+    what: "Groups similar pixel colours into K representative colour groups.",
+    where: "Colours preview and palette strip",
+    status: (s) => ["Active", s.use_palette ? "also picks the paint colours (limited palette on)" : "preview only; strokes use photo colours"],
+    used: (a) => a.kmeans_clustering && a.kmeans_clustering.ran,
+  },
+  {
+    name: "Multi-scale Brush Stroke Rendering",
+    what: "Paints large strokes first, then smaller ones only where detail is still missing.",
+    where: "The painting; Layers & timing table",
+    status: () => ["Active", "every style"],
+    used: (a) => a.multiscale_brush_strokes && a.multiscale_brush_strokes.layers > 0,
+  },
+  {
+    name: "Watercolor Wash Simulation",
+    what: "Translucent soft washes with dried edges, granulation and paper texture.",
+    where: "The painting, with the Watercolor style",
+    status: (s) => (s.style === "watercolor" ? ["Active", "Watercolor selected"] : ["Optional", "select the Watercolor style"]),
+    used: (a) => a.watercolor_wash_simulation,
+  },
+  {
+    name: "Bilateral Filtering",
+    what: "Smooths noise and grain while keeping edges sharp.",
+    where: "Prepared photo preview",
+    status: (s) => (s.bilateral ? ["Active", "Reduce image noise is on"] : ["Optional", "off (Advanced → Reduce image noise)"]),
+    used: (a) => a.bilateral_filtering,
+  },
+  {
+    name: "Greedy Optimization",
+    what: "Tries small edits to single strokes and keeps one only if the error objective goes down.",
+    where: "Quality refinement card (objective before → after)",
+    status: (s) => (s.opt_iterations > 0 ? ["Active", `${s.opt_iterations} passes`] : ["Optional", "off (Quality refinement = 0)"]),
+    used: (a) => a.greedy_optimization && a.greedy_optimization.ran,
+  },
+];
+
+function renderAlgorithms() {
+  const body = $("algos-body");
+  if (!body) return;
+  const s = readSettings();
+  const last = state.latest && state.latest.result ? state.latest.result.algorithms : null;
+  body.replaceChildren(...ALGORITHMS.map((al) => {
+    const tr = document.createElement("tr");
+    const [status, note] = al.status(s);
+    const cells = [al.name, al.what, al.where];
+    const labels = ["Algorithm", "What it does", "Where to see it"];
+    cells.forEach((t, i) => {
+      const td = document.createElement("td");
+      td.textContent = t;
+      td.dataset.label = labels[i];
+      if (i === 0) td.className = "algo-name";
+      tr.appendChild(td);
+    });
+    const st = document.createElement("td");
+    st.dataset.label = "Status";
+    const badge = Object.assign(document.createElement("span"), { className: `status ${status.toLowerCase().replace(" ", "-")}`, textContent: status });
+    st.append(badge, Object.assign(document.createElement("small"), { className: "status-note", textContent: note }));
+    tr.appendChild(st);
+    const lp = document.createElement("td");
+    lp.dataset.label = "Last painting";
+    lp.textContent = last ? (al.used(last) ? "✓ used" : "— not used") : "—";
+    lp.className = last && al.used(last) ? "used" : "muted";
+    tr.appendChild(lp);
+    return tr;
+  }));
+}
+
 // Settings a quality preset controls (visible ones move their sliders; the rest are hidden).
 const PRESET_VISIBLE = ["max_side", "detail", "density", "opt_iterations"];
 const TEXTURE_HINTS = {
@@ -100,6 +179,7 @@ function updateOutputs() {
   $("n_clusters").disabled = false;
   $("n_clusters").closest(".field").classList.toggle("dimmed", !$("use_palette").checked);
   $("seed").disabled = !$("fixed_seed").checked;
+  renderAlgorithms();
 }
 
 function appendRangeInfo(el, name) {
@@ -216,6 +296,7 @@ function updateStale() {
   const stale = Boolean(state.latest) && !sameSettings(readSettings(), state.latest.settings);
   show($("stale-badge"), stale && !state.running);
   updateGenerateState();
+  renderAlgorithms();
 }
 
 function updateGenerateState() {
@@ -310,6 +391,7 @@ async function runPreview() {
     $("pv-edges").src = r.edges;
     $("pv-seg").src = r.segmentation;
     $("cap-pre").textContent = `Prepared photo (${r.width}×${r.height})`;
+    $("algo-pre").textContent = r.bilateral_applied ? "[Preprocessing / Bilateral Filtering]" : "[Preprocessing]";
     $("cap-edges").textContent = `Edges (${(100 * r.edge_fraction).toFixed(1)}% of pixels)`;
     $("cap-seg").textContent = `Colours (${r.palette.length} groups)`;
     const pal = $("palette");
@@ -443,6 +525,7 @@ function renderResult(job) {
   $("timings").replaceChildren(...Object.entries(r.timings).map(([k, v]) =>
     Object.assign(document.createElement("li"), { textContent: `${k}: ${v.toFixed(2)} s` })));
   setCompare(50);
+  renderAlgorithms();
 }
 
 function drawChart(svg, hist) {
