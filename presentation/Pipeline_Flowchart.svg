@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 560" width="1500" height="560" font-family="Calibri, Carlito, Arial, sans-serif">
+  <title>Edge-Aware Photograph-to-Painting Simulator: pipeline flowchart</title>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#404040"/>
+    </marker>
+    <style>
+      .box  { stroke: #404040; stroke-width: 1.4; }
+      .t    { font-size: 18px; font-weight: 700; fill: #1A1A1A; text-anchor: middle; }
+      .d    { font-size: 15px; fill: #1A1A1A; text-anchor: middle; }
+      .ln   { stroke: #404040; stroke-width: 1.6; fill: none; marker-end: url(#arr); }
+      .cap  { font-size: 16px; font-style: italic; fill: #6E6255; }
+      .white  { fill: #FFFFFF; }
+      .blue   { fill: #DCE6F1; }
+      .orange { fill: #FBE5CB; }
+      .green  { fill: #E2EFDA; }
+    </style>
+  </defs>
+  <rect width="1500" height="560" fill="#FFFFFF"/>
+
+  <!-- Main row (centre line y = 136) -->
+  <g>
+    <rect class="box white" x="24" y="67" width="179" height="138" rx="10"/>
+    <text class="t" x="113.5" y="118">Input photo</text>
+    <text class="d" x="113.5" y="142">JPG / PNG</text>
+    <text class="d" x="113.5" y="162">(validated)</text>
+  </g>
+  <g>
+    <rect class="box blue" x="234" y="67" width="179" height="138" rx="10"/>
+    <text class="t" x="323.5" y="118">Preprocessing</text>
+    <text class="d" x="323.5" y="142">resize · bilateral</text>
+    <text class="d" x="323.5" y="162">filter (optional)</text>
+  </g>
+  <g>
+    <rect class="box blue" x="444" y="19" width="179" height="106" rx="10"/>
+    <text class="t" x="533.5" y="66">Canny edge</text>
+    <text class="t" x="533.5" y="88">detection</text>
+  </g>
+  <g>
+    <rect class="box blue" x="444" y="147" width="179" height="106" rx="10"/>
+    <text class="t" x="533.5" y="194">K-means colour</text>
+    <text class="t" x="533.5" y="216">clustering</text>
+  </g>
+  <g>
+    <rect class="box orange" x="654" y="67" width="179" height="138" rx="10"/>
+    <text class="t" x="743.5" y="112">Multi-scale</text>
+    <text class="t" x="743.5" y="134">brush strokes</text>
+    <text class="d" x="743.5" y="158">coarse → fine</text>
+  </g>
+  <g>
+    <rect class="box green" x="864" y="67" width="179" height="138" rx="10"/>
+    <text class="t" x="953.5" y="112">Greedy</text>
+    <text class="t" x="953.5" y="134">optimisation</text>
+    <text class="d" x="953.5" y="158">(optional)</text>
+  </g>
+  <g>
+    <rect class="box orange" x="1074" y="67" width="179" height="138" rx="10"/>
+    <text class="t" x="1163.5" y="118">Style finish</text>
+    <text class="d" x="1163.5" y="142">oil texture /</text>
+    <text class="d" x="1163.5" y="162">watercolor paper</text>
+  </g>
+  <g>
+    <rect class="box white" x="1284" y="67" width="179" height="138" rx="10"/>
+    <text class="t" x="1373.5" y="130">Final painting</text>
+  </g>
+
+  <!-- Second row: outputs -->
+  <g>
+    <rect class="box white" x="1074" y="352" width="179" height="115" rx="10"/>
+    <text class="t" x="1163.5" y="415">PNG download</text>
+  </g>
+  <g>
+    <rect class="box white" x="1284" y="352" width="179" height="115" rx="10"/>
+    <text class="t" x="1373.5" y="390">Metrics</text>
+    <text class="d" x="1373.5" y="414">MSE · PSNR · SSIM</text>
+    <text class="d" x="1373.5" y="434">Edge F1 · time</text>
+  </g>
+
+  <!-- Arrows -->
+  <line class="ln" x1="203" y1="136" x2="232" y2="136"/>
+  <line class="ln" x1="413" y1="136" x2="442" y2="76"/>
+  <line class="ln" x1="413" y1="136" x2="442" y2="196"/>
+  <line class="ln" x1="623" y1="72"  x2="652" y2="128"/>
+  <line class="ln" x1="623" y1="200" x2="652" y2="144"/>
+  <line class="ln" x1="833" y1="136" x2="862" y2="136"/>
+  <line class="ln" x1="1043" y1="136" x2="1072" y2="136"/>
+  <line class="ln" x1="1253" y1="136" x2="1282" y2="136"/>
+  <line class="ln" x1="1373.5" y1="205" x2="1373.5" y2="350"/>
+  <line class="ln" x1="1300" y1="205" x2="1225" y2="350"/>
+
+  <!-- Colour key (reference-deck caption style) -->
+  <text class="cap" x="24" y="515">White: input and output.  Blue: image analysis (always runs; the bilateral filter only if noise reduction is on).</text>
+  <text class="cap" x="24" y="540">Orange: painting.  Green: optional step (runs only if Quality refinement &gt; 0).</text>
+</svg>
